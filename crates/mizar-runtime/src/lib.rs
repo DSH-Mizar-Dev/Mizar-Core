@@ -2,7 +2,8 @@
 //!
 //! Route policy, reconnect plans, backoff, poll recovery, the running poll,
 //! and the link watchdog stay pure decisions. `Connection` is the synchronous
-//! socket pump. `PunchEngine` is the punch state machine. The shell injects
+//! socket pump. `PunchEngine` punches and `SignalLink` carries signaling
+//! text. The shell injects
 //! sockets and datagrams, and the clock is a number the caller advances.
 //! Nothing here opens a network connection or sleeps.
 //!
@@ -19,6 +20,7 @@ mod punch_session;
 mod reconnect_plan;
 mod route_policy;
 mod running_poll;
+mod signal_link;
 mod watchdog;
 
 pub use backoff::Backoff;
@@ -39,6 +41,7 @@ pub use route_policy::{allowed, allows};
 pub use running_poll::{
     PollAction, PollSession, RunningPoll, HELD_PROMPT_INTERVAL_MS, INTERVAL_MS, LOCAL_INTERVAL_MS,
 };
+pub use signal_link::{SignalLink, SignalLinkError};
 pub use watchdog::{
     LinkWatchdog, ProbeDisposition, DROP_LOG, INTERVAL_MS as WATCHDOG_INTERVAL_MS, PROBE_TIMEOUT_MS,
 };
