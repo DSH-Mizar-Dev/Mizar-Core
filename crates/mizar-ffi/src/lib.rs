@@ -485,6 +485,21 @@ impl CoreHandle {
         )
     }
 
+    /// Queue `push.presence`. The shell reports whether it is on screen.
+    pub fn report_presence(&self, foreground: bool) -> Result<String, FfiError> {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("foreground".to_string(), JsonValue::Bool(foreground));
+        self.begin_call(
+            "push.presence".to_string(),
+            JsonValue::Object(fields).to_json(),
+        )
+    }
+
+    /// Queue `push.unregister` with no payload.
+    pub fn unregister_push(&self) -> Result<String, FfiError> {
+        self.begin_call("push.unregister".to_string(), String::new())
+    }
+
     /// Queue `session.cancel` for the running turn.
     pub fn cancel_turn(&self, session_id: String) -> Result<String, FfiError> {
         self.session_call("session.cancel", &session_id)
@@ -1230,6 +1245,21 @@ mod tests {
             core.fork_session(String::new(), 1),
             Err(FfiError::BadPayload)
         );
+        let present = core.report_presence(true).unwrap();
+        let forgotten = core.unregister_push().unwrap();
+        let push = core.poll(7);
+        let push_frame = |needle: &str| {
+            push.iter().find_map(|event| match event {
+                ShellEvent::Outbound { text } if text.contains(needle) => Some(text.clone()),
+                _ => None,
+            })
+        };
+        let presence = push_frame(&present).expect("presence frame");
+        assert!(presence.contains("push.presence"));
+        assert!(presence.contains("\"foreground\":true"));
+        let unregister = push_frame(&forgotten).expect("unregister frame");
+        assert!(unregister.contains("push.unregister"));
+        assert!(!unregister.contains("\"payload\""));
     }
 
     #[test]
