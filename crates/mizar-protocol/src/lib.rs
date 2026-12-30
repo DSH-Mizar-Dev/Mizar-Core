@@ -8,8 +8,10 @@ mod dial;
 mod envelope;
 mod error;
 mod json;
+mod punch;
 mod state;
 mod state_frame;
+mod stun;
 mod wire;
 
 pub use dial::{
@@ -22,9 +24,18 @@ pub use envelope::{
 };
 pub use error::{FrameError, JsonError};
 pub use json::{parse_json, JsonValue};
+pub use punch::{
+    ack_packet, close_packet, data_packet, handshake_message, header, hello, keepalive, parse_acks,
+    parse_close, parse_data, parse_header, parse_hello, DataPacket, Handshake, PacketHeader,
+    PacketType, HEADER_LEN as PUNCH_HEADER_LEN, MAGIC as PUNCH_MAGIC, MAX_ACKS, MAX_DATAGRAM_BYTES,
+};
 pub use state::{SessionState, StateKind, Tone};
 pub use state_frame::{
     Applied, Flags, StateChannel, StateFrame, HEADER_LEN, HEARTBEAT_MS, MAGIC, STALE_AFTER_MS,
+};
+pub use stun::{
+    binding_request, looks_like_stun, parse_binding_response, transaction_id, MappedAddress,
+    HEADER_LEN as STUN_HEADER_LEN, MAGIC_COOKIE,
 };
 pub use wire::{
     CLIENT_CAPABILITIES, HTTP_PREFIX, KNOWN_ERROR_CODES, NET_SIGNAL_PATH, PROTOCOL_VERSION,
