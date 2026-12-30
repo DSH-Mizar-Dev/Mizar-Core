@@ -13,6 +13,14 @@ mizar-runtime.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true
 
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
 [lib]
 crate-type = ["lib", "staticlib", "cdylib"]
 name = "mizar_ffi"
