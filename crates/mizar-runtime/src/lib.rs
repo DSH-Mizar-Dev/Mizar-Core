@@ -13,6 +13,7 @@ mod connection;
 mod endpoint;
 mod local_network;
 mod poll_recovery;
+mod punch_session;
 mod reconnect_plan;
 mod route_policy;
 mod running_poll;
@@ -26,6 +27,10 @@ pub use connection::{
 pub use endpoint::Endpoint;
 pub use local_network::{host_of, is_local, is_loopback, reason_not_local};
 pub use poll_recovery::{PollRecovery, FAILURES_BEFORE_RECONNECT, MINIMUM_INTERVAL_MS};
+pub use punch_session::{
+    signed_hello, verified_hello, PunchHealth, PunchOpen, PunchRole, PunchSession, SessionClosed,
+    VerifiedHello,
+};
 pub use reconnect_plan::ReconnectPlan;
 pub use route_policy::{allowed, allows};
 pub use running_poll::{
