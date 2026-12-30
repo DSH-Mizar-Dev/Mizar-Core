@@ -2,8 +2,9 @@
 //!
 //! Route policy, reconnect plans, backoff, poll recovery, the running poll,
 //! and the link watchdog stay pure decisions. `Connection` is the synchronous
-//! socket pump: the shell injects the socket, and the clock is an `i64` the
-//! caller advances. Nothing here opens a network connection or sleeps.
+//! socket pump. `PunchEngine` is the punch state machine. The shell injects
+//! sockets and datagrams, and the clock is a number the caller advances.
+//! Nothing here opens a network connection or sleeps.
 //!
 //! Platform capabilities (keychain, push token, StoreKit, Bonjour results)
 //! arrive later as inputs. Live Activity extensions do not link this crate.
@@ -13,6 +14,7 @@ mod connection;
 mod endpoint;
 mod local_network;
 mod poll_recovery;
+mod punch_engine;
 mod punch_session;
 mod reconnect_plan;
 mod route_policy;
@@ -27,6 +29,7 @@ pub use connection::{
 pub use endpoint::Endpoint;
 pub use local_network::{host_of, is_local, is_loopback, reason_not_local};
 pub use poll_recovery::{PollRecovery, FAILURES_BEFORE_RECONNECT, MINIMUM_INTERVAL_MS};
+pub use punch_engine::{Datagram, Intent, Policy, PunchEngine, PunchEngineError, SocketAddr};
 pub use punch_session::{
     signed_hello, verified_hello, PunchHealth, PunchOpen, PunchRole, PunchSession, SessionClosed,
     VerifiedHello,
