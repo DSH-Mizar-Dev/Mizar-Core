@@ -447,6 +447,30 @@ impl CoreHandle {
         )
     }
 
+    /// Queue `question.answer`. `answers_json` is the batch object the shell encoded.
+    ///
+    /// `callId` is inserted here. An empty call id, or batch text that is not
+    /// a JSON object, is refused.
+    pub fn answer_question(
+        &self,
+        call_id: String,
+        answers_json: String,
+    ) -> Result<String, FfiError> {
+        if call_id.is_empty() {
+            return Err(FfiError::BadPayload);
+        }
+        let parsed = mizar_protocol::parse_json(&answers_json).map_err(|_| FfiError::BadPayload)?;
+        let JsonValue::Object(batch) = parsed else {
+            return Err(FfiError::BadPayload);
+        };
+        let mut fields = batch;
+        fields.insert("callId".to_string(), json_string(&call_id));
+        self.begin_call(
+            "question.answer".to_string(),
+            JsonValue::Object(fields).to_json(),
+        )
+    }
+
     fn session_call(&self, method: &str, session_id: &str) -> Result<String, FfiError> {
         if session_id.is_empty() {
             return Err(FfiError::BadPayload);
@@ -1073,6 +1097,25 @@ mod tests {
         assert!(answer_frame.contains("\"requestId\":\"req-9\""));
         assert_eq!(
             core.answer_approval(String::new(), "rejected".to_string()),
+            Err(FfiError::BadPayload)
+        );
+        let question = core
+            .answer_question(
+                "call-1".to_string(),
+                r#"{"answers":[{"id":"q1","selected":["yes"]}]}"#.to_string(),
+            )
+            .unwrap();
+        let questions = core.poll(4);
+        let question_frame = questions.iter().find_map(|event| match event {
+            ShellEvent::Outbound { text } if text.contains(&question) => Some(text.as_str()),
+            _ => None,
+        });
+        let question_frame = question_frame.expect("question frame");
+        assert!(question_frame.contains("question.answer"));
+        assert!(question_frame.contains("\"callId\":\"call-1\""));
+        assert!(question_frame.contains("\"id\":\"q1\""));
+        assert_eq!(
+            core.answer_question(String::new(), "{}".to_string()),
             Err(FfiError::BadPayload)
         );
     }
