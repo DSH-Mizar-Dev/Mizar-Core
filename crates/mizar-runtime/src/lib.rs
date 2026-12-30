@@ -1,9 +1,30 @@
-//! Orchestrator. Later slices own reconnect, watchdog, routing, and the UniFFI command loop.
+//! Command, snapshot, and event runtime that phone shells call.
 //!
-//! Shells never call the lower crates for business decisions once this facade exists.
-//! Platform capabilities (keychain, push token, StoreKit, Bonjour results) arrive as inputs.
+//! This slice is the pure decision layer: route policy, reconnect plans,
+//! backoff, poll recovery, the running-poll state machine, and the link
+//! watchdog. Sockets stay outside. Shells apply the returned actions.
+//!
+//! Platform capabilities (keychain, push token, StoreKit, Bonjour results)
+//! arrive later as inputs. Live Activity extensions do not link this crate.
 
-/// Placeholder until the runtime slice lands.
-pub fn slice_pending() -> &'static str {
-    "runtime"
-}
+mod backoff;
+mod endpoint;
+mod local_network;
+mod poll_recovery;
+mod reconnect_plan;
+mod route_policy;
+mod running_poll;
+mod watchdog;
+
+pub use backoff::Backoff;
+pub use endpoint::Endpoint;
+pub use local_network::{host_of, is_local, is_loopback, reason_not_local};
+pub use poll_recovery::{PollRecovery, FAILURES_BEFORE_RECONNECT, MINIMUM_INTERVAL_MS};
+pub use reconnect_plan::ReconnectPlan;
+pub use route_policy::{allowed, allows};
+pub use running_poll::{
+    PollAction, PollSession, RunningPoll, HELD_PROMPT_INTERVAL_MS, INTERVAL_MS, LOCAL_INTERVAL_MS,
+};
+pub use watchdog::{
+    LinkWatchdog, ProbeDisposition, DROP_LOG, INTERVAL_MS as WATCHDOG_INTERVAL_MS, PROBE_TIMEOUT_MS,
+};
