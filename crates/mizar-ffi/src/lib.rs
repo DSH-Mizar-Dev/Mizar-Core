@@ -461,6 +461,30 @@ impl CoreHandle {
         )
     }
 
+    /// Queue `session.create` for a working directory. An empty directory is sent.
+    pub fn create_session(&self, cwd: String) -> Result<String, FfiError> {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("cwd".to_string(), json_string(&cwd));
+        self.begin_call(
+            "session.create".to_string(),
+            JsonValue::Object(fields).to_json(),
+        )
+    }
+
+    /// Queue `session.fork` at an inclusive log boundary. An empty session id is refused.
+    pub fn fork_session(&self, session_id: String, at_seq: i64) -> Result<String, FfiError> {
+        if session_id.is_empty() {
+            return Err(FfiError::BadPayload);
+        }
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("atSeq".to_string(), JsonValue::Integer(at_seq));
+        fields.insert("sessionId".to_string(), json_string(&session_id));
+        self.begin_call(
+            "session.fork".to_string(),
+            JsonValue::Object(fields).to_json(),
+        )
+    }
+
     /// Queue `session.cancel` for the running turn.
     pub fn cancel_turn(&self, session_id: String) -> Result<String, FfiError> {
         self.session_call("session.cancel", &session_id)
@@ -1184,6 +1208,26 @@ mod tests {
                 String::new(),
                 Vec::new(),
             ),
+            Err(FfiError::BadPayload)
+        );
+        let created = core.create_session("/tmp/work".to_string()).unwrap();
+        let forked = core.fork_session("s1".to_string(), 42).unwrap();
+        let spawned = core.poll(6);
+        let spawned_frame = |needle: &str| {
+            spawned.iter().find_map(|event| match event {
+                ShellEvent::Outbound { text } if text.contains(needle) => Some(text.clone()),
+                _ => None,
+            })
+        };
+        let create_frame = spawned_frame(&created).expect("create frame");
+        assert!(create_frame.contains("session.create"));
+        assert!(create_frame.contains("\"cwd\":\"/tmp/work\""));
+        let fork_frame = spawned_frame(&forked).expect("fork frame");
+        assert!(fork_frame.contains("session.fork"));
+        assert!(fork_frame.contains("\"atSeq\":42"));
+        assert!(fork_frame.contains("\"sessionId\":\"s1\""));
+        assert_eq!(
+            core.fork_session(String::new(), 1),
             Err(FfiError::BadPayload)
         );
     }
