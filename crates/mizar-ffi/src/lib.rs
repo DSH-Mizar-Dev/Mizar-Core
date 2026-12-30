@@ -1,13 +1,22 @@
 //! UniFFI boundary. The shell sends coarse commands and reads immutable snapshots.
 //! This crate must not grow view code, and the Live Activity extension must not link it.
 //!
-//! `dispatch` records the command. Snapshot commands also enter the mailbox, which
-//! collapses one domain to its latest frame. Edge events are produced by the kernel
-//! through `note_*` and are not part of the exported command list.
+//! `dispatch` records the command. Snapshot commands enter the mailbox, which
+//! collapses one domain to its latest frame. `Connect` drives the runtime pump:
+//! the shell opens the dial URL and sends the queued text, then delivers inbound
+//! frames back. Edge events are produced by the kernel through `note_*` and are
+//! not part of the exported command list.
 
-use std::sync::Mutex;
+mod bridge;
 
-use mizar_runtime::{CoreEvent, DomainSnapshot, Mailbox, SnapshotDomain as RuntimeDomain};
+use std::sync::{Arc, Mutex};
+
+use mizar_runtime::{
+    Configuration, ConnectFailure, Connection, CoreEvent, DomainSnapshot, Mailbox,
+    SnapshotDomain as RuntimeDomain,
+};
+
+use crate::bridge::{BridgeOut, BridgeQueue, BridgeSocket};
 
 uniffi::setup_scaffolding!();
 
@@ -51,6 +60,25 @@ pub enum ShellEvent {
         /// Stable id.
         id: String,
     },
+    /// Open this WebSocket. The pump does not dial.
+    Dial {
+        /// `ws://` or `wss://` URL.
+        url: String,
+    },
+    /// Text the shell must send on the socket it opened.
+    Outbound {
+        /// One Mizar frame.
+        text: String,
+    },
+    /// The pump stopped. The shell closes its socket.
+    Hangup,
+    /// The link failed before or after the dial.
+    LinkFailed {
+        /// Stable code.
+        code: String,
+        /// Sentence the shell may show.
+        message: String,
+    },
 }
 
 /// A coarse command from the shell.
@@ -63,10 +91,12 @@ pub enum Command {
         /// New revision.
         revision: u64,
     },
-    /// Open a direct or relay session.
+    /// Open a direct session. The shell performs the dial.
     Connect {
-        /// Host authority or base URL.
+        /// Host authority, `host:port`.
         authority: String,
+        /// Device token inside hello. Not a relay header.
+        token: String,
     },
     /// Queue text for a session. Empty text is refused.
     Send {
@@ -123,6 +153,21 @@ pub enum Command {
         /// Service name.
         name: String,
     },
+    /// One text frame the shell read from the socket.
+    SocketText {
+        /// Server frame JSON.
+        text: String,
+    },
+    /// One binary frame the shell read from the socket.
+    SocketBinary {
+        /// Frame bytes.
+        bytes: Vec<u8>,
+    },
+    /// The peer closed the socket. An empty reason is a close with no reason.
+    SocketClosed {
+        /// Close reason, or empty.
+        reason: String,
+    },
 }
 
 /// Why a command was refused.
@@ -139,7 +184,20 @@ pub struct CoreHandle {
     mailbox: Mutex<Mailbox>,
     recorded: Mutex<Vec<String>>,
     now_ms: Mutex<u64>,
+    pending: Mutex<Vec<ShellEvent>>,
+    link: Mutex<Option<Link>>,
+    link_revision: Mutex<u64>,
 }
+
+struct Link {
+    connection: Connection<BridgeSocket>,
+    bridge: Arc<Mutex<BridgeQueue>>,
+    phase: &'static str,
+}
+
+// SAFETY: `BridgeSocket` holds only `Arc<Mutex<_>>`. The factory closes over
+// that same `Arc`. Both are `Send`, and the connection state is plain data.
+unsafe impl Send for Link {}
 
 #[uniffi::export]
 impl CoreHandle {
@@ -150,6 +208,9 @@ impl CoreHandle {
             mailbox: Mutex::new(Mailbox::new()),
             recorded: Mutex::new(Vec::new()),
             now_ms: Mutex::new(0),
+            pending: Mutex::new(Vec::new()),
+            link: Mutex::new(None),
+            link_revision: Mutex::new(0),
         }
     }
 
@@ -167,6 +228,10 @@ impl CoreHandle {
                     },
                 );
             }
+            Command::Connect { authority, token } => self.open_link(authority, token),
+            Command::SocketText { text } => self.deliver_text(text),
+            Command::SocketBinary { bytes } => self.deliver_binary(bytes),
+            Command::SocketClosed { reason } => self.deliver_close(reason),
             _ => {}
         }
         lock(&self.recorded).push(record(&command));
@@ -176,9 +241,21 @@ impl CoreHandle {
     /// Advance the clock and return every event that is ready.
     pub fn poll(&self, now_ms: u64) -> Vec<ShellEvent> {
         *lock(&self.now_ms) = now_ms;
+        {
+            let mut link = lock(&self.link);
+            if let Some(link) = link.as_mut() {
+                if let Err(error) = link
+                    .connection
+                    .poll(i64::try_from(now_ms).unwrap_or(i64::MAX))
+                {
+                    lock(&self.pending).push(failed_event(&error));
+                }
+                self.observe_phase(link);
+            }
+        }
+        let mut events = std::mem::take(&mut *lock(&self.pending));
         let mut mailbox = lock(&self.mailbox);
         mailbox.poll(now_ms);
-        let mut events = Vec::new();
         while let Some(event) = mailbox.pop() {
             events.push(from_runtime(event));
         }
@@ -203,6 +280,101 @@ impl Default for CoreHandle {
 }
 
 impl CoreHandle {
+    fn open_link(&self, authority: &str, token: &str) {
+        let now_ms = *lock(&self.now_ms);
+        let mut slot = lock(&self.link);
+        if slot.is_none() {
+            let bridge = Arc::new(Mutex::new(BridgeQueue::default()));
+            let queue = Arc::clone(&bridge);
+            let connection =
+                Connection::new(Configuration::new(token).authority(authority), move || {
+                    BridgeSocket {
+                        queue: Arc::clone(&queue),
+                    }
+                });
+            *slot = Some(Link {
+                connection,
+                bridge,
+                phase: "",
+            });
+        }
+        let link = slot.as_mut().expect("link was just installed");
+        let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+        if let Err(error) = link.connection.connect(now) {
+            lock(&self.pending).push(failed_event(&error));
+        }
+        self.take_outbound(link);
+        self.observe_phase(link);
+    }
+
+    fn deliver_text(&self, text: &str) {
+        let mut slot = lock(&self.link);
+        let Some(link) = slot.as_mut() else {
+            return;
+        };
+        link.connection.receive_text(text);
+        self.observe_phase(link);
+    }
+
+    fn deliver_binary(&self, bytes: &[u8]) {
+        let mut slot = lock(&self.link);
+        let Some(link) = slot.as_mut() else {
+            return;
+        };
+        link.connection.receive_binary(bytes);
+        self.observe_phase(link);
+    }
+
+    fn deliver_close(&self, reason: &str) {
+        let mut slot = lock(&self.link);
+        let Some(link) = slot.as_mut() else {
+            return;
+        };
+        let reason = if reason.is_empty() {
+            None
+        } else {
+            Some(reason)
+        };
+        link.connection.receive_close(reason);
+        self.observe_phase(link);
+    }
+
+    fn take_outbound(&self, link: &Link) {
+        let mut queue = link
+            .bridge
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut pending = lock(&self.pending);
+        for item in queue.outbound.drain(..) {
+            pending.push(match item {
+                BridgeOut::Dial(url) => ShellEvent::Dial { url },
+                BridgeOut::Text(text) => ShellEvent::Outbound { text },
+                BridgeOut::Close => ShellEvent::Hangup,
+            });
+        }
+    }
+
+    fn observe_phase(&self, link: &mut Link) {
+        let phase = phase_of(&link.connection);
+        if phase == link.phase {
+            return;
+        }
+        link.phase = phase;
+        let revision = {
+            let mut slot = lock(&self.link_revision);
+            *slot = slot.saturating_add(1);
+            *slot
+        };
+        let now_ms = *lock(&self.now_ms);
+        lock(&self.mailbox).push_snapshot(
+            now_ms,
+            DomainSnapshot {
+                domain: RuntimeDomain::Link,
+                revision,
+            },
+        );
+    }
+
     /// Queue an approval the shell must answer. Not a command.
     pub fn note_approval(&self, id: impl Into<String>) {
         lock(&self.mailbox).push_approval(id);
@@ -216,6 +388,29 @@ impl CoreHandle {
     /// Queue a platform request.
     pub fn note_platform_request(&self, id: impl Into<String>) {
         lock(&self.mailbox).push_platform_request(id);
+    }
+}
+
+fn phase_of(connection: &Connection<BridgeSocket>) -> &'static str {
+    if connection.welcome().is_some() {
+        "ready"
+    } else if connection.failure().is_some() {
+        "failed"
+    } else {
+        "connecting"
+    }
+}
+
+fn failed_event(error: &ConnectFailure) -> ShellEvent {
+    match error.mizar() {
+        Some(error) => ShellEvent::LinkFailed {
+            code: error.code.clone(),
+            message: error.message.clone(),
+        },
+        None => ShellEvent::LinkFailed {
+            code: "UPGRADE_REFUSED".to_string(),
+            message: "the socket upgrade was refused".to_string(),
+        },
     }
 }
 
@@ -260,7 +455,7 @@ fn record(command: &Command) -> String {
         Command::PublishSnapshot { domain, revision } => {
             format!("snapshot:{domain:?}:{revision}")
         }
-        Command::Connect { authority } => format!("connect:{authority}"),
+        Command::Connect { authority, .. } => format!("connect:{authority}"),
         Command::Send { session_id, text } => format!("send:{session_id}:{text}"),
         Command::Approval { id, allow } => format!("approval:{id}:{allow}"),
         Command::Question { id, answer } => format!("question:{id}:{answer}"),
@@ -271,6 +466,9 @@ fn record(command: &Command) -> String {
         Command::PushToken { token } => format!("push:{token}"),
         Command::KeychainResult { id, payload } => format!("keychain:{id}:{payload}"),
         Command::Bonjour { name } => format!("bonjour:{name}"),
+        Command::SocketText { text } => format!("socket-text:{}", text.len()),
+        Command::SocketBinary { bytes } => format!("socket-binary:{}", bytes.len()),
+        Command::SocketClosed { .. } => "socket-closed".to_string(),
     }
 }
 
@@ -325,5 +523,76 @@ mod tests {
             .filter(|line| line.starts_with("send:"))
             .collect();
         assert_eq!(sends, vec!["send:s:hi".to_string()]);
+    }
+
+    #[test]
+    fn connect_queues_the_dial_and_a_welcome_does_not_dial_again() {
+        let core = CoreHandle::new();
+        core.dispatch(Command::Connect {
+            authority: "127.0.0.1:19390".to_string(),
+            token: "mz_test".to_string(),
+        })
+        .unwrap();
+        let events = core.poll(0);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ShellEvent::Dial { url } if url == "ws://127.0.0.1:19390/mizar/v1/ws"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ShellEvent::Outbound { text } if text.contains("\"type\":\"hello\"")
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ShellEvent::Outbound { text } if text == "{\"method\":\"state.subscribe\"}"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ShellEvent::Snapshot {
+                domain: SnapshotDomain::Link,
+                revision: 1
+            }
+        )));
+
+        let welcome = concat!(
+            r#"{"deviceId":"device-1","home":"/home/dsh","hostId":"host-1","#,
+            r#""hostName":"mac","protocolVersion":1,"type":"welcome","v":1}"#
+        );
+        core.dispatch(Command::SocketText {
+            text: welcome.to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            core.poll(33),
+            vec![ShellEvent::Snapshot {
+                domain: SnapshotDomain::Link,
+                revision: 2,
+            }]
+        );
+
+        core.dispatch(Command::Connect {
+            authority: "127.0.0.1:19390".to_string(),
+            token: "mz_test".to_string(),
+        })
+        .unwrap();
+        assert_eq!(core.poll(66), Vec::<ShellEvent>::new());
+    }
+
+    #[test]
+    fn an_empty_authority_fails_without_a_dial() {
+        let core = CoreHandle::new();
+        core.dispatch(Command::Connect {
+            authority: String::new(),
+            token: "mz_test".to_string(),
+        })
+        .unwrap();
+        let events = core.poll(0);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ShellEvent::LinkFailed { code, .. } if code == "BAD_AUTHORITY"
+        )));
+        assert!(events
+            .iter()
+            .all(|event| !matches!(event, ShellEvent::Dial { .. })));
     }
 }
