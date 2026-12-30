@@ -126,6 +126,39 @@ pub struct PushRegister {
     pub muted_kinds: Vec<String>,
 }
 
+/// One skill the phone already holds, for `skill.catalog`.
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct SkillKnown {
+    /// Skill id.
+    pub id: String,
+    /// Fingerprint the host diffs against.
+    pub fingerprint: String,
+}
+
+/// The `client` object inside `account.balance`.
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct BalanceClient {
+    /// App version string the shell already resolved.
+    pub version: String,
+    /// Locale identifier.
+    pub locale: String,
+    /// Seconds east of UTC. Negative is west.
+    pub timezone_offset_seconds: i64,
+}
+
+/// The durable `session.create` object used by session settings.
+///
+/// This is not the legacy create, which sends only `cwd`.
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct DurableCreate {
+    /// Working directory. Empty is sent.
+    pub cwd: String,
+    /// Client operation id.
+    pub operation_id: String,
+    /// Engine id.
+    pub engine_id: String,
+}
+
 /// Fields for one `session.settings.apply` object.
 ///
 /// `expected_revision` is an opaque decimal string. It is not parsed as a number.
@@ -718,6 +751,78 @@ impl CoreHandle {
         JsonValue::Object(body).to_json()
     }
 
+    /// `{"sessionId"}` for a session-scoped read or command.
+    ///
+    /// An empty id is still sent. Callers that must refuse an empty id do that
+    /// before they ask for the object.
+    pub fn session_id_json(&self, session_id: String) -> String {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("sessionId".to_string(), json_string(&session_id));
+        JsonValue::Object(fields).to_json()
+    }
+
+    /// The `session.catalog` object. A missing cursor is an empty object.
+    pub fn session_catalog_json(&self, cursor: String, include_cursor: bool) -> String {
+        let mut fields = std::collections::BTreeMap::new();
+        if include_cursor {
+            fields.insert("cursor".to_string(), json_string(&cursor));
+        }
+        JsonValue::Object(fields).to_json()
+    }
+
+    /// The `skill.catalog` object. `known` is sent even when it is empty.
+    pub fn skill_catalog_json(&self, known: Vec<SkillKnown>) -> String {
+        let items = known
+            .into_iter()
+            .map(|skill| {
+                let mut fields = std::collections::BTreeMap::new();
+                fields.insert("fingerprint".to_string(), json_string(&skill.fingerprint));
+                fields.insert("id".to_string(), json_string(&skill.id));
+                JsonValue::Object(fields)
+            })
+            .collect();
+        let mut body = std::collections::BTreeMap::new();
+        body.insert("known".to_string(), JsonValue::Array(items));
+        JsonValue::Object(body).to_json()
+    }
+
+    /// The `relay.set` object.
+    pub fn relay_set_json(&self, url: String) -> String {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("url".to_string(), json_string(&url));
+        JsonValue::Object(fields).to_json()
+    }
+
+    /// The `account.balance` object.
+    pub fn account_balance_json(&self, client: BalanceClient) -> String {
+        let mut inner = std::collections::BTreeMap::new();
+        inner.insert("locale".to_string(), json_string(&client.locale));
+        inner.insert(
+            "timezoneOffsetSeconds".to_string(),
+            JsonValue::Integer(client.timezone_offset_seconds),
+        );
+        inner.insert("version".to_string(), json_string(&client.version));
+        let mut body = std::collections::BTreeMap::new();
+        body.insert("client".to_string(), JsonValue::Object(inner));
+        JsonValue::Object(body).to_json()
+    }
+
+    /// The durable `session.create` object.
+    pub fn durable_session_create_json(&self, fields: DurableCreate) -> String {
+        let mut body = std::collections::BTreeMap::new();
+        body.insert("cwd".to_string(), json_string(&fields.cwd));
+        body.insert("engineId".to_string(), json_string(&fields.engine_id));
+        body.insert("operationId".to_string(), json_string(&fields.operation_id));
+        JsonValue::Object(body).to_json()
+    }
+
+    /// The `workspace.create` object.
+    pub fn workspace_create_json(&self, name: String) -> String {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("name".to_string(), json_string(&name));
+        JsonValue::Object(fields).to_json()
+    }
+
     /// Queue `session.cancel` for the running turn.
     pub fn cancel_turn(&self, session_id: String) -> Result<String, FfiError> {
         self.session_call("session.cancel", &session_id)
@@ -1253,8 +1358,8 @@ fn record(command: &Command) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        CallState, Command, CoreHandle, EventPull, FfiError, HeaderPair, PushRegister,
-        SettingsApply, ShellEvent, SnapshotDomain,
+        BalanceClient, CallState, Command, CoreHandle, DurableCreate, EventPull, FfiError,
+        HeaderPair, PushRegister, SettingsApply, ShellEvent, SkillKnown, SnapshotDomain,
     };
 
     fn direct(authority: &str) -> Command {
@@ -1826,5 +1931,51 @@ mod tests {
         );
         assert!(core.drain_state_frames("s1".to_string()).is_empty());
         assert_eq!(core.session_state_code("missing".to_string()), -1);
+    }
+
+    #[test]
+    fn shell_read_objects_keep_their_keys() {
+        let core = CoreHandle::new();
+        assert_eq!(
+            core.session_id_json("session-1".to_string()),
+            r#"{"sessionId":"session-1"}"#
+        );
+        assert_eq!(core.session_catalog_json(String::new(), false), "{}");
+        assert_eq!(
+            core.session_catalog_json("cursor-1".to_string(), true),
+            r#"{"cursor":"cursor-1"}"#
+        );
+        assert_eq!(
+            core.skill_catalog_json(vec![SkillKnown {
+                id: "skill-a".to_string(),
+                fingerprint: "finger".to_string(),
+            }]),
+            r#"{"known":[{"fingerprint":"finger","id":"skill-a"}]}"#
+        );
+        assert_eq!(core.skill_catalog_json(Vec::new()), r#"{"known":[]}"#);
+        assert_eq!(
+            core.relay_set_json("https://relay.example".to_string()),
+            r#"{"url":"https://relay.example"}"#
+        );
+        assert_eq!(
+            core.account_balance_json(BalanceClient {
+                version: "app".to_string(),
+                locale: "zh_CN".to_string(),
+                timezone_offset_seconds: -28_800,
+            }),
+            r#"{"client":{"locale":"zh_CN","timezoneOffsetSeconds":-28800,"version":"app"}}"#
+        );
+        assert_eq!(
+            core.durable_session_create_json(DurableCreate {
+                cwd: "/tmp".to_string(),
+                operation_id: "operation-1".to_string(),
+                engine_id: "dsh".to_string(),
+            }),
+            r#"{"cwd":"/tmp","engineId":"dsh","operationId":"operation-1"}"#
+        );
+        assert_eq!(
+            core.workspace_create_json("Projects".to_string()),
+            r#"{"name":"Projects"}"#
+        );
     }
 }
