@@ -263,6 +263,7 @@ pub struct CoreHandle {
     pending: Mutex<Vec<ShellEvent>>,
     link: Mutex<Option<Link>>,
     link_revision: Mutex<u64>,
+    prompt_ids: Mutex<u64>,
 }
 
 struct Link {
@@ -287,6 +288,7 @@ impl CoreHandle {
             pending: Mutex::new(Vec::new()),
             link: Mutex::new(None),
             link_revision: Mutex::new(0),
+            prompt_ids: Mutex::new(0),
         }
     }
 
@@ -294,6 +296,14 @@ impl CoreHandle {
     pub fn dispatch(&self, command: Command) -> Result<(), FfiError> {
         match &command {
             Command::Send { text, .. } if text.is_empty() => return Err(FfiError::EmptyText),
+            Command::Send { session_id, text } => {
+                let request_id = {
+                    let mut ids = lock(&self.prompt_ids);
+                    *ids = ids.saturating_add(1);
+                    format!("p{ids}")
+                };
+                self.send_prompt(session_id.clone(), text.clone(), request_id, String::new())?;
+            }
             Command::PublishSnapshot { domain, revision } => {
                 let now_ms = *lock(&self.now_ms);
                 lock(&self.mailbox).push_snapshot(
@@ -370,6 +380,37 @@ impl CoreHandle {
     /// Commands accepted so far, in order. Empty sends are absent.
     pub fn recorded(&self) -> Vec<String> {
         lock(&self.recorded).clone()
+    }
+
+    /// Queue `session.prompt`. `mode` is omitted when empty, which is `queue`.
+    ///
+    /// The returned id is the wire id. The shell sends the queued frame and
+    /// reads the answer with `take_call`. Empty text is refused. An empty
+    /// request id is refused. A link without a welcome is not open.
+    pub fn send_prompt(
+        &self,
+        session_id: String,
+        text: String,
+        request_id: String,
+        mode: String,
+    ) -> Result<String, FfiError> {
+        if text.is_empty() {
+            return Err(FfiError::EmptyText);
+        }
+        if request_id.is_empty() {
+            return Err(FfiError::BadPayload);
+        }
+        let mut fields = std::collections::BTreeMap::new();
+        if !mode.is_empty() {
+            fields.insert("mode".to_string(), json_string(&mode));
+        }
+        fields.insert("requestId".to_string(), json_string(&request_id));
+        fields.insert("sessionId".to_string(), json_string(&session_id));
+        fields.insert("text".to_string(), json_string(&text));
+        self.begin_call(
+            "session.prompt".to_string(),
+            JsonValue::Object(fields).to_json(),
+        )
     }
 
     /// Send one request on the open link. The shell transmits the queued frame.
@@ -898,11 +939,13 @@ mod tests {
             }),
             Err(FfiError::EmptyText)
         );
-        core.dispatch(Command::Send {
-            session_id: "s".to_string(),
-            text: "hi".to_string(),
-        })
-        .unwrap();
+        assert_eq!(
+            core.dispatch(Command::Send {
+                session_id: "s".to_string(),
+                text: "hi".to_string(),
+            }),
+            Err(FfiError::NotOpen)
+        );
         core.note_approval("a1");
         assert_eq!(
             core.poll(1),
@@ -915,7 +958,50 @@ mod tests {
             .into_iter()
             .filter(|line| line.starts_with("send:"))
             .collect();
-        assert_eq!(sends, vec!["send:s:hi".to_string()]);
+        assert!(sends.is_empty());
+    }
+
+    #[test]
+    fn a_prompt_is_queued_on_the_open_link() {
+        let core = CoreHandle::new();
+        core.dispatch(direct("127.0.0.1:19390")).unwrap();
+        let _ = core.poll(0);
+        core.dispatch(Command::SocketText {
+            text: concat!(
+                r#"{"deviceId":"device-1","home":"/home/dsh","hostId":"host-1","#,
+                r#""hostName":"mac","protocolVersion":1,"type":"welcome","v":1}"#
+            )
+            .to_string(),
+        })
+        .unwrap();
+        let id = core
+            .send_prompt(
+                "s1".to_string(),
+                "hello".to_string(),
+                "req-1".to_string(),
+                String::new(),
+            )
+            .unwrap();
+        let events = core.poll(1);
+        let frame = events.iter().find_map(|event| match event {
+            ShellEvent::Outbound { text } if text.contains("session.prompt") => Some(text),
+            _ => None,
+        });
+        let frame = frame.expect("prompt frame");
+        assert!(frame.contains(&id));
+        assert!(frame.contains("\"requestId\":\"req-1\""));
+        assert!(frame.contains("\"sessionId\":\"s1\""));
+        assert!(frame.contains("\"text\":\"hello\""));
+        assert!(!frame.contains("\"mode\""));
+        assert_eq!(
+            core.send_prompt(
+                "s1".to_string(),
+                String::new(),
+                "req-2".to_string(),
+                String::new()
+            ),
+            Err(FfiError::EmptyText)
+        );
     }
 
     #[test]
