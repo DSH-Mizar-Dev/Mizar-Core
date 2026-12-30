@@ -4,9 +4,13 @@
 //! desktop host and the 1.0.4 phone already agree on. Business orchestration
 //! lives in `mizar-runtime`.
 
+mod aead;
+mod curve;
 mod dial;
 mod envelope;
 mod error;
+mod hash;
+mod identity;
 mod json;
 mod punch;
 mod state;
@@ -14,6 +18,7 @@ mod state_frame;
 mod stun;
 mod wire;
 
+pub use curve::{x25519, x25519_public};
 pub use dial::{
     http_url, is_usable_base_url, relay_http_url, relay_signal_web_socket_url,
     relay_web_socket_url, web_socket_url,
@@ -23,6 +28,9 @@ pub use envelope::{
     PairResponse, ServerFrame, WelcomeFrame,
 };
 pub use error::{FrameError, JsonError};
+pub use identity::{
+    open_data, seal_data, session_keys, session_salt, Identity, Purpose, SessionKeys,
+};
 pub use json::{parse_json, JsonValue};
 pub use punch::{
     ack_packet, close_packet, data_packet, handshake_message, header, hello, keepalive, parse_acks,
