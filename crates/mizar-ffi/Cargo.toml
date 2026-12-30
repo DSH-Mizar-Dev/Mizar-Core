@@ -1,0 +1,16 @@
+[package]
+name = "mizar-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "UniFFI surface for Swift and Kotlin shells."
+
+[dependencies]
+mizar-runtime.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+name = "mizar_ffi"

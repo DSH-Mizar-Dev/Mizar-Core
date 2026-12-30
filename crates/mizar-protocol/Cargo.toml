@@ -1,0 +1,12 @@
+[package]
+name = "mizar-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Phone wire protocol: exact-integer JSON, state-channel frames, and shared constants."
+
+[dependencies]
+thiserror.workspace = true

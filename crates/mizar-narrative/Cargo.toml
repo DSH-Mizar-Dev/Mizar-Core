@@ -1,0 +1,12 @@
+[package]
+name = "mizar-narrative"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Narrative reducer, flow partitioning, and the legacy host fallback state machine."
+
+[dependencies]
+mizar-protocol.workspace = true
