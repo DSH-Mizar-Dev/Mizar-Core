@@ -159,6 +159,36 @@ pub struct DurableCreate {
     pub engine_id: String,
 }
 
+/// One `session.messages` object, also used as one `session.sync` item.
+///
+/// `after_is_null` sends `afterSeq: null`. Otherwise `include_after` sends the
+/// integer, and both false omits the key. `updatedAt` is only for a sync item.
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct SessionMessagesQuery {
+    /// Session id.
+    pub session_id: String,
+    /// Parent session. Ignored unless `include_parent` is set.
+    pub parent_session_id: String,
+    /// When false, `parentSessionId` is omitted.
+    pub include_parent: bool,
+    /// Page-back position. Ignored unless `include_before` is set.
+    pub before_seq: i64,
+    /// When false, `beforeSeq` is omitted.
+    pub include_before: bool,
+    /// Delta position. Ignored unless `include_after` is set and `after_is_null` is false.
+    pub after_seq: i64,
+    /// When false, and `after_is_null` is false, `afterSeq` is omitted.
+    pub include_after: bool,
+    /// Send `afterSeq` as JSON null. This wins over `include_after`.
+    pub after_is_null: bool,
+    /// Page size.
+    pub max_messages: i64,
+    /// Coverage instant in milliseconds. Ignored unless `include_updated_at` is set.
+    pub updated_at_ms: i64,
+    /// When false, `updatedAt` is omitted.
+    pub include_updated_at: bool,
+}
+
 /// Fields for one `session.settings.apply` object.
 ///
 /// `expected_revision` is an opaque decimal string. It is not parsed as a number.
@@ -823,6 +853,28 @@ impl CoreHandle {
         JsonValue::Object(fields).to_json()
     }
 
+    /// The `session.messages` object. `updatedAt` stays off this path.
+    pub fn session_messages_json(&self, query: SessionMessagesQuery) -> String {
+        session_messages_object(&query).to_json()
+    }
+
+    /// The `session.sync` object. Each item may include `updatedAt`.
+    pub fn session_sync_json(
+        &self,
+        items: Vec<SessionMessagesQuery>,
+        max_bytes: i64,
+        max_items: i64,
+    ) -> String {
+        let mut body = std::collections::BTreeMap::new();
+        body.insert(
+            "items".to_string(),
+            JsonValue::Array(items.iter().map(session_messages_object).collect()),
+        );
+        body.insert("maxBytes".to_string(), JsonValue::Integer(max_bytes));
+        body.insert("maxItems".to_string(), JsonValue::Integer(max_items));
+        JsonValue::Object(body).to_json()
+    }
+
     /// Queue `session.cancel` for the running turn.
     pub fn cancel_turn(&self, session_id: String) -> Result<String, FfiError> {
         self.session_call("session.cancel", &session_id)
@@ -1203,6 +1255,39 @@ fn configuration_from(request: &OpenRequest<'_>) -> Configuration {
     configuration
 }
 
+fn session_messages_object(query: &SessionMessagesQuery) -> JsonValue {
+    let mut fields = std::collections::BTreeMap::new();
+    if query.after_is_null {
+        fields.insert("afterSeq".to_string(), JsonValue::Null);
+    } else if query.include_after {
+        fields.insert("afterSeq".to_string(), JsonValue::Integer(query.after_seq));
+    }
+    if query.include_before {
+        fields.insert(
+            "beforeSeq".to_string(),
+            JsonValue::Integer(query.before_seq),
+        );
+    }
+    fields.insert(
+        "maxMessages".to_string(),
+        JsonValue::Integer(query.max_messages),
+    );
+    if query.include_parent {
+        fields.insert(
+            "parentSessionId".to_string(),
+            json_string(&query.parent_session_id),
+        );
+    }
+    fields.insert("sessionId".to_string(), json_string(&query.session_id));
+    if query.include_updated_at {
+        fields.insert(
+            "updatedAt".to_string(),
+            JsonValue::Integer(query.updated_at_ms),
+        );
+    }
+    JsonValue::Object(fields)
+}
+
 fn welcome_json(welcome: &WelcomeFrame) -> String {
     let mut fields = std::collections::BTreeMap::new();
     fields.insert("deviceId".to_string(), json_string(&welcome.device_id));
@@ -1359,7 +1444,8 @@ fn record(command: &Command) -> String {
 mod tests {
     use super::{
         BalanceClient, CallState, Command, CoreHandle, DurableCreate, EventPull, FfiError,
-        HeaderPair, PushRegister, SettingsApply, ShellEvent, SkillKnown, SnapshotDomain,
+        HeaderPair, PushRegister, SessionMessagesQuery, SettingsApply, ShellEvent, SkillKnown,
+        SnapshotDomain,
     };
 
     fn direct(authority: &str) -> Command {
@@ -1976,6 +2062,62 @@ mod tests {
         assert_eq!(
             core.workspace_create_json("Projects".to_string()),
             r#"{"name":"Projects"}"#
+        );
+    }
+
+    fn messages_query() -> SessionMessagesQuery {
+        SessionMessagesQuery {
+            session_id: "session-1".to_string(),
+            parent_session_id: String::new(),
+            include_parent: false,
+            before_seq: 0,
+            include_before: false,
+            after_seq: 0,
+            include_after: false,
+            after_is_null: false,
+            max_messages: 200,
+            updated_at_ms: 0,
+            include_updated_at: false,
+        }
+    }
+
+    #[test]
+    fn message_pages_keep_large_sequences() {
+        let core = CoreHandle::new();
+        assert_eq!(
+            core.session_messages_json(messages_query()),
+            r#"{"maxMessages":200,"sessionId":"session-1"}"#
+        );
+        let mut empty_after = messages_query();
+        empty_after.after_is_null = true;
+        empty_after.max_messages = 50;
+        assert_eq!(
+            core.session_messages_json(empty_after),
+            r#"{"afterSeq":null,"maxMessages":50,"sessionId":"session-1"}"#
+        );
+        let mut delta = messages_query();
+        delta.include_after = true;
+        delta.after_seq = 1_798_025_100_803_000_001;
+        assert_eq!(
+            core.session_messages_json(delta),
+            r#"{"afterSeq":1798025100803000001,"maxMessages":200,"sessionId":"session-1"}"#
+        );
+        let mut child = messages_query();
+        child.include_parent = true;
+        child.parent_session_id = "parent-1".to_string();
+        child.include_before = true;
+        child.before_seq = 3;
+        child.max_messages = 20;
+        assert_eq!(
+            core.session_messages_json(child.clone()),
+            r#"{"beforeSeq":3,"maxMessages":20,"parentSessionId":"parent-1","sessionId":"session-1"}"#
+        );
+        let mut synced = messages_query();
+        synced.include_updated_at = true;
+        synced.updated_at_ms = 10;
+        assert_eq!(
+            core.session_sync_json(vec![synced], 100, 4),
+            r#"{"items":[{"maxMessages":200,"sessionId":"session-1","updatedAt":10}],"maxBytes":100,"maxItems":4}"#
         );
     }
 }
