@@ -493,9 +493,8 @@ impl CoreHandle {
 
     /// Whether the host went quiet while promising heartbeats.
     ///
-    /// The clock is the last `poll`. A terminal state is never stale.
-    pub fn state_is_stale(&self, session_id: String) -> bool {
-        let now_ms = *lock(&self.now_ms);
+    /// `now_ms` is the shell's clock. A terminal state is never stale.
+    pub fn state_is_stale(&self, session_id: String, now_ms: u64) -> bool {
         let slot = lock(&self.link);
         let Some(link) = slot.as_ref() else {
             return false;
@@ -1092,7 +1091,7 @@ mod tests {
         core.dispatch(Command::SocketBinary { bytes }).unwrap();
         assert_eq!(core.session_state_code("s1".to_string()), 1);
         assert_eq!(core.streamed_text("s1".to_string()), "");
-        assert!(!core.state_is_stale("s1".to_string()));
+        assert!(!core.state_is_stale("s1".to_string(), 0));
         let drained = core.drain_state_frames("s1".to_string());
         assert_eq!(drained.len(), 1);
         assert_eq!(
