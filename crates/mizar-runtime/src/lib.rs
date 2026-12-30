@@ -2,8 +2,8 @@
 //!
 //! Route policy, reconnect plans, backoff, poll recovery, the running poll,
 //! and the link watchdog stay pure decisions. `Connection` is the synchronous
-//! socket pump. `PunchEngine` punches and `SignalLink` carries signaling
-//! text. The shell injects
+//! socket pump. `PunchEngine` punches, `SignalLink` carries signaling text,
+//! and `Mailbox` coalesces snapshots for the shell. The shell injects
 //! sockets and datagrams, and the clock is a number the caller advances.
 //! Nothing here opens a network connection or sleeps.
 //!
@@ -14,6 +14,7 @@ mod backoff;
 mod connection;
 mod endpoint;
 mod local_network;
+mod mailbox;
 mod poll_recovery;
 mod punch_engine;
 mod punch_session;
@@ -30,6 +31,9 @@ pub use connection::{
 };
 pub use endpoint::Endpoint;
 pub use local_network::{host_of, is_local, is_loopback, reason_not_local};
+pub use mailbox::{
+    CoreEvent, DomainSnapshot, Mailbox, SnapshotDomain, MAILBOX_CAPACITY, SNAPSHOT_INTERVAL_MS,
+};
 pub use poll_recovery::{PollRecovery, FAILURES_BEFORE_RECONNECT, MINIMUM_INTERVAL_MS};
 pub use punch_engine::{Datagram, Intent, Policy, PunchEngine, PunchEngineError, SocketAddr};
 pub use punch_session::{
