@@ -11,7 +11,7 @@ mod bridge;
 
 use std::sync::{Arc, Mutex};
 
-use mizar_protocol::{JsonValue, ServerFrame, WelcomeFrame};
+use mizar_protocol::{JsonValue, ServerFrame, StateFrame, WelcomeFrame};
 use mizar_runtime::{
     Configuration, ConnectFailure, Connection, CoreEvent, DomainSnapshot, Mailbox,
     SnapshotDomain as RuntimeDomain, StreamItem,
@@ -468,6 +468,53 @@ impl CoreHandle {
                 json: frame_json(&frame),
             },
         }
+    }
+
+    /// Wire code of the session's state, or `-1` when the host has not said.
+    pub fn session_state_code(&self, session_id: String) -> i16 {
+        let slot = lock(&self.link);
+        let Some(link) = slot.as_ref() else {
+            return -1;
+        };
+        link.connection
+            .session_state(&session_id)
+            .map(|state| i16::from(state.code()))
+            .unwrap_or(-1)
+    }
+
+    /// Body text of the session's current state interval.
+    pub fn streamed_text(&self, session_id: String) -> String {
+        let slot = lock(&self.link);
+        let Some(link) = slot.as_ref() else {
+            return String::new();
+        };
+        link.connection.streamed_text(&session_id)
+    }
+
+    /// Whether the host went quiet while promising heartbeats.
+    ///
+    /// The clock is the last `poll`. A terminal state is never stale.
+    pub fn state_is_stale(&self, session_id: String) -> bool {
+        let now_ms = *lock(&self.now_ms);
+        let slot = lock(&self.link);
+        let Some(link) = slot.as_ref() else {
+            return false;
+        };
+        let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+        link.connection.is_state_stale(&session_id, now)
+    }
+
+    /// Take the state frames buffered for one session, oldest first, encoded.
+    pub fn drain_state_frames(&self, session_id: String) -> Vec<Vec<u8>> {
+        let mut slot = lock(&self.link);
+        let Some(link) = slot.as_mut() else {
+            return Vec::new();
+        };
+        link.connection
+            .drain_state_frames(&session_id)
+            .iter()
+            .map(StateFrame::encode)
+            .collect()
     }
 }
 
@@ -1021,5 +1068,40 @@ mod tests {
         assert!(closed
             .iter()
             .any(|event| matches!(event, ShellEvent::Hangup)));
+    }
+
+    #[test]
+    fn a_state_frame_is_readable_and_then_drained() {
+        let core = CoreHandle::new();
+        core.dispatch(direct("127.0.0.1:19390")).unwrap();
+        let _ = core.poll(0);
+        core.dispatch(Command::SocketText {
+            text: concat!(
+                r#"{"deviceId":"device-1","home":"/home/dsh","hostId":"host-1","#,
+                r#""hostName":"mac","protocolVersion":1,"type":"welcome","v":1}"#
+            )
+            .to_string(),
+        })
+        .unwrap();
+        let frame =
+            mizar_protocol::StateFrame::begin(mizar_protocol::SessionState::Thinking, 1, "");
+        let mut bytes = Vec::new();
+        bytes.push(2);
+        bytes.extend_from_slice(b"s1");
+        bytes.extend_from_slice(&frame.encode());
+        core.dispatch(Command::SocketBinary { bytes }).unwrap();
+        assert_eq!(core.session_state_code("s1".to_string()), 1);
+        assert_eq!(core.streamed_text("s1".to_string()), "");
+        assert!(!core.state_is_stale("s1".to_string()));
+        let drained = core.drain_state_frames("s1".to_string());
+        assert_eq!(drained.len(), 1);
+        assert_eq!(
+            mizar_protocol::StateFrame::decode(&drained[0])
+                .unwrap()
+                .state,
+            mizar_protocol::SessionState::Thinking
+        );
+        assert!(core.drain_state_frames("s1".to_string()).is_empty());
+        assert_eq!(core.session_state_code("missing".to_string()), -1);
     }
 }
