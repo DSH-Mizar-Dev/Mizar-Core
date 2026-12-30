@@ -339,6 +339,12 @@ impl CoreHandle {
                 headers,
                 endpoint_id: endpoint_id.as_str(),
             }),
+            Command::Stop { session_id } => {
+                self.cancel_turn(session_id.clone())?;
+            }
+            Command::Archive { session_id } => {
+                self.archive_session(session_id.clone())?;
+            }
             Command::SocketText { text } => self.deliver_text(text),
             Command::SocketBinary { bytes } => self.deliver_binary(bytes),
             Command::SocketClosed { reason } => self.deliver_close(reason),
@@ -411,6 +417,25 @@ impl CoreHandle {
             "session.prompt".to_string(),
             JsonValue::Object(fields).to_json(),
         )
+    }
+
+    /// Queue `session.cancel` for the running turn.
+    pub fn cancel_turn(&self, session_id: String) -> Result<String, FfiError> {
+        self.session_call("session.cancel", &session_id)
+    }
+
+    /// Queue `session.archive`. The host refuses a session whose turn is running.
+    pub fn archive_session(&self, session_id: String) -> Result<String, FfiError> {
+        self.session_call("session.archive", &session_id)
+    }
+
+    fn session_call(&self, method: &str, session_id: &str) -> Result<String, FfiError> {
+        if session_id.is_empty() {
+            return Err(FfiError::BadPayload);
+        }
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("sessionId".to_string(), json_string(session_id));
+        self.begin_call(method.to_string(), JsonValue::Object(fields).to_json())
     }
 
     /// Send one request on the open link. The shell transmits the queued frame.
@@ -1002,6 +1027,20 @@ mod tests {
             ),
             Err(FfiError::EmptyText)
         );
+        let cancel = core.cancel_turn("s1".to_string()).unwrap();
+        let archive = core.archive_session("s1".to_string()).unwrap();
+        let more = core.poll(2);
+        let frame_with = |needle: &str| {
+            more.iter().find_map(|event| match event {
+                ShellEvent::Outbound { text } if text.contains(needle) => Some(text.clone()),
+                _ => None,
+            })
+        };
+        assert!(frame_with(&cancel).unwrap().contains("session.cancel"));
+        assert!(frame_with(&archive).unwrap().contains("session.archive"));
+        assert_eq!(core.cancel_turn(String::new()), Err(FfiError::BadPayload));
+        let closed = CoreHandle::new();
+        assert_eq!(closed.cancel_turn("s1".to_string()), Err(FfiError::NotOpen));
     }
 
     #[test]
