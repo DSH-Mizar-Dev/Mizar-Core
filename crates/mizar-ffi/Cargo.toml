@@ -10,6 +10,8 @@ description = "UniFFI surface for Swift and Kotlin shells."
 
 [dependencies]
 mizar-runtime.workspace = true
+thiserror.workspace = true
+uniffi.workspace = true
 
 [lib]
 crate-type = ["lib", "staticlib", "cdylib"]
