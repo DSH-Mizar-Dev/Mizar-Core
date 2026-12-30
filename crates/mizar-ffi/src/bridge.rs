@@ -1,11 +1,11 @@
 //! Socket the shell opens. The pump writes dial and text here. The shell
 //! delivers inbound frames through `CoreHandle`, not through this queue.
-//! A `mizar-net://` URL is refused: this is not a punch transport.
+//! A `mizar-net://` URL is queued for the shell. This queue does not punch,
+//! and a shell transport that cannot punch must refuse that scheme itself.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use mizar_protocol::MizarError;
 use mizar_runtime::{ConnectFailure, ScriptedSocket};
 
 #[derive(Debug)]
@@ -29,13 +29,6 @@ pub(crate) struct BridgeSocket {
 
 impl ScriptedSocket for BridgeSocket {
     fn connect(&mut self, url: &str, headers: &[(&str, &str)]) -> Result<(), ConnectFailure> {
-        if url.starts_with("mizar-net:") {
-            return Err(ConnectFailure::Mizar(MizarError::new(
-                "P2P_TICKET_INVALID",
-                "the ticket could not be used",
-                false,
-            )));
-        }
         lock(&self.queue).outbound.push_back(BridgeOut::Dial {
             url: url.to_string(),
             headers: headers

@@ -103,11 +103,14 @@ pub enum Command {
         /// New revision.
         revision: u64,
     },
-    /// Open a direct or relay session. The shell performs the dial.
+    /// Open a direct, relay, or punched session. The shell performs the dial.
     ///
-    /// An empty `authority` and an empty `base_url` fail without a dial.
-    /// When both are set, the direct authority wins. Empty hello fields are omitted.
+    /// An empty `authority`, an empty `base_url`, and an empty `endpoint_id`
+    /// fail without a dial. A punched route wins when `endpoint_id` is set:
+    /// `base_url` is then only the relay hint inside the ticket. Otherwise a
+    /// direct authority wins over `base_url`. Empty hello fields are omitted.
     /// `handshake_timeout_ms` of zero keeps the 20 second default.
+    /// The shell must open a `mizar-net:` URL with a punch transport.
     Connect {
         /// Host authority, `host:port`. Empty when this is a relay dial.
         authority: String,
@@ -129,6 +132,8 @@ pub enum Command {
         handshake_timeout_ms: u64,
         /// Upgrade headers. Direct dials pass an empty list.
         headers: Vec<HeaderPair>,
+        /// Far endpoint's base64url public key. Empty for a direct or relay dial.
+        endpoint_id: String,
     },
     /// Queue text for a session. Empty text is refused.
     Send {
@@ -310,6 +315,7 @@ impl CoreHandle {
                 locale,
                 handshake_timeout_ms,
                 headers,
+                endpoint_id,
             } => self.open_link(OpenRequest {
                 authority: authority.as_str(),
                 base_url: base_url.as_str(),
@@ -321,6 +327,7 @@ impl CoreHandle {
                 locale: locale.as_str(),
                 handshake_timeout_ms: *handshake_timeout_ms,
                 headers,
+                endpoint_id: endpoint_id.as_str(),
             }),
             Command::SocketText { text } => self.deliver_text(text),
             Command::SocketBinary { bytes } => self.deliver_binary(bytes),
@@ -649,6 +656,7 @@ struct OpenRequest<'a> {
     locale: &'a str,
     handshake_timeout_ms: u64,
     headers: &'a [HeaderPair],
+    endpoint_id: &'a str,
 }
 
 fn configuration_from(request: &OpenRequest<'_>) -> Configuration {
@@ -680,6 +688,9 @@ fn configuration_from(request: &OpenRequest<'_>) -> Configuration {
     }
     for header in request.headers {
         configuration = configuration.relay_header(&header.name, &header.value);
+    }
+    if !request.endpoint_id.is_empty() {
+        configuration = configuration.p2p(request.base_url, request.endpoint_id);
     }
     configuration
 }
@@ -809,9 +820,12 @@ fn record(command: &Command) -> String {
         Command::Connect {
             authority,
             base_url,
+            endpoint_id,
             ..
         } => {
-            if authority.is_empty() {
+            if !endpoint_id.is_empty() {
+                "connect:p2p".to_string()
+            } else if authority.is_empty() {
                 format!("connect:{base_url}")
             } else {
                 format!("connect:{authority}")
@@ -851,6 +865,7 @@ mod tests {
             locale: String::new(),
             handshake_timeout_ms: 0,
             headers: Vec::new(),
+            endpoint_id: String::new(),
         }
     }
 
@@ -1016,6 +1031,7 @@ mod tests {
                 name: "x-mizar-account".to_string(),
                 value: "acct".to_string(),
             }],
+            endpoint_id: String::new(),
         })
         .unwrap();
         let events = core.poll(0);
@@ -1067,6 +1083,47 @@ mod tests {
         assert!(closed
             .iter()
             .any(|event| matches!(event, ShellEvent::Hangup)));
+    }
+
+    #[test]
+    fn a_punched_dial_is_handed_to_the_shell() {
+        let core = CoreHandle::new();
+        core.dispatch(Command::Connect {
+            authority: String::new(),
+            base_url: "https://relay.example/room".to_string(),
+            token: "mz_test".to_string(),
+            app_version: String::new(),
+            device_model: String::new(),
+            engine: String::new(),
+            account_id: String::new(),
+            locale: "zh".to_string(),
+            handshake_timeout_ms: 5_000,
+            headers: Vec::new(),
+            endpoint_id: "ERERERERERERERERERERERERERERERERERERERERERE".to_string(),
+        })
+        .unwrap();
+        let events = core.poll(0);
+        let dial = events.iter().find_map(|event| match event {
+            ShellEvent::Dial { url, headers } => Some((url, headers)),
+            _ => None,
+        });
+        let (url, headers) = dial.expect("a punched dial");
+        assert!(url.starts_with("mizar-net://dial?t="), "{url}");
+        assert!(headers.is_empty());
+        let ticket = mizar_protocol::Ticket::from_dial_url(url).expect("ticket");
+        assert_eq!(
+            ticket.endpoint_id,
+            "ERERERERERERERERERERERERERERERERERERERERERE"
+        );
+        assert_eq!(
+            ticket.relays,
+            vec!["https://relay.example/room".to_string()]
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ShellEvent::Outbound { text }
+                if text.contains("\"type\":\"hello\"") && text.contains("\"locale\":\"zh\"")
+        )));
     }
 
     #[test]
