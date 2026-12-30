@@ -4,9 +4,23 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+source_stamp() {
+    git ls-files -z -- '*.rs' 'Cargo.toml' 'Cargo.lock' \
+        | sort -z \
+        | xargs -0 shasum -a 256 \
+        | shasum -a 256 \
+        | awk '{print $1}'
+}
+
+if [ "${1:-}" = "--stamp" ]; then
+    source_stamp
+    exit 0
+fi
+
 out="${1:-"$root/artifacts/apple"}"
 target_dir="${CARGO_TARGET_DIR:-/tmp/mizar-apple}"
-cd "$root"
 
 cargo build -p mizar-ffi --release --target-dir "$target_dir"
 cargo build -p mizar-ffi --features bindgen --bin uniffi-bindgen --release --target-dir "$target_dir"
@@ -42,5 +56,11 @@ xcodebuild -create-xcframework \
     -library "$out/sim/libmizar_ffi.a" -headers "$headers" \
     -output "$out/MizarCore.xcframework"
 
+{
+    printf 'source %s\n' "$(source_stamp)"
+    printf 'commit %s\n' "$(git rev-parse HEAD)"
+} >"$out/stamp.txt"
+
 echo "wrote $out/MizarCore.xcframework"
 echo "wrote $bindings"
+echo "wrote $out/stamp.txt"
