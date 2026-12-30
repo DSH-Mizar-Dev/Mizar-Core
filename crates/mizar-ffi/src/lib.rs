@@ -345,6 +345,10 @@ impl CoreHandle {
             Command::Archive { session_id } => {
                 self.archive_session(session_id.clone())?;
             }
+            Command::Approval { id, allow } => {
+                let outcome = if *allow { "allowed-once" } else { "rejected" };
+                self.answer_approval(id.clone(), outcome.to_string())?;
+            }
             Command::SocketText { text } => self.deliver_text(text),
             Command::SocketBinary { bytes } => self.deliver_binary(bytes),
             Command::SocketClosed { reason } => self.deliver_close(reason),
@@ -427,6 +431,20 @@ impl CoreHandle {
     /// Queue `session.archive`. The host refuses a session whose turn is running.
     pub fn archive_session(&self, session_id: String) -> Result<String, FfiError> {
         self.session_call("session.archive", &session_id)
+    }
+
+    /// Queue `approval.answer`. `outcome` is the host's word, such as `allowed-once`.
+    pub fn answer_approval(&self, request_id: String, outcome: String) -> Result<String, FfiError> {
+        if request_id.is_empty() || outcome.is_empty() {
+            return Err(FfiError::BadPayload);
+        }
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("outcome".to_string(), json_string(&outcome));
+        fields.insert("requestId".to_string(), json_string(&request_id));
+        self.begin_call(
+            "approval.answer".to_string(),
+            JsonValue::Object(fields).to_json(),
+        )
     }
 
     fn session_call(&self, method: &str, session_id: &str) -> Result<String, FfiError> {
@@ -1041,6 +1059,22 @@ mod tests {
         assert_eq!(core.cancel_turn(String::new()), Err(FfiError::BadPayload));
         let closed = CoreHandle::new();
         assert_eq!(closed.cancel_turn("s1".to_string()), Err(FfiError::NotOpen));
+        let answer = core
+            .answer_approval("req-9".to_string(), "allowed-once".to_string())
+            .unwrap();
+        let answered = core.poll(3);
+        let answer_frame = answered.iter().find_map(|event| match event {
+            ShellEvent::Outbound { text } if text.contains(&answer) => Some(text.as_str()),
+            _ => None,
+        });
+        let answer_frame = answer_frame.expect("approval frame");
+        assert!(answer_frame.contains("approval.answer"));
+        assert!(answer_frame.contains("\"outcome\":\"allowed-once\""));
+        assert!(answer_frame.contains("\"requestId\":\"req-9\""));
+        assert_eq!(
+            core.answer_approval(String::new(), "rejected".to_string()),
+            Err(FfiError::BadPayload)
+        );
     }
 
     #[test]
