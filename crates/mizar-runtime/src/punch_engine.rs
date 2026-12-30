@@ -3,8 +3,9 @@
 //! This is the decision half of `MizarNetQUICEngine`: one in-flight dial,
 //! candidate grace, repeated hellos, signature checks, and the rule that the
 //! smaller connection id survives a simultaneous open. The caller supplies
-//! datagrams and `now_ms`. NAT port mapping is a later slice. Nothing here
-//! binds a port or sleeps.
+//! datagrams and `now_ms`. A granted port mapping is paired with the first
+//! reflexive address when the caller reports it. Nothing here binds a port
+//! or sleeps.
 //!
 //! An acceptor punch clears its dial slot when the round loop ends, so a later
 //! hello can start another attempt. The phone engine leaves that slot set; the
@@ -15,8 +16,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use mizar_protocol::{
     binding_request, handshake_message, looks_like_stun, parse_binding_response, parse_header,
     parse_hello, sort_by_priority, transaction_id, x25519_public, Candidate, CandidateKind,
-    Identity, PacketType,
+    Identity, PacketType, PortMapping,
 };
+
+use crate::port_map::MappingLease;
 
 use crate::punch_session::{
     signed_hello, PunchHealth, PunchOpen, PunchRole, PunchSession, SessionClosed,
@@ -175,6 +178,8 @@ pub struct PunchEngine {
     now_ms: u64,
     host_candidates: Vec<Candidate>,
     reflexive: Vec<Candidate>,
+    mapped: Option<Candidate>,
+    lease: Option<MappingLease>,
     offered: Vec<Candidate>,
     sessions: BTreeMap<u64, Live>,
     session_order: Vec<u64>,
@@ -211,6 +216,8 @@ impl PunchEngine {
             now_ms: 0,
             host_candidates: Vec::new(),
             reflexive: Vec::new(),
+            mapped: None,
+            lease: None,
             offered: Vec::new(),
             sessions: BTreeMap::new(),
             session_order: Vec::new(),
@@ -295,6 +302,8 @@ impl PunchEngine {
         self.incoming.clear();
         self.host_candidates.clear();
         self.reflexive.clear();
+        self.mapped = None;
+        self.lease = None;
         self.offered.clear();
         self.acceptor_punch_started = false;
         self.pending_stun.clear();
@@ -319,6 +328,69 @@ impl PunchEngine {
         let servers = self.stun_servers.clone();
         self.pending_stun.clear();
         self.arm_stun(now_ms, &servers);
+    }
+
+    /// Pair the first reflexive address with a granted external port.
+    ///
+    /// Returns false when there is no reflexive address yet. The caller then
+    /// removes the mapping instead of advertising a port with no address.
+    pub fn note_port_mapping(&mut self, now_ms: u64, mapping: PortMapping) -> bool {
+        if !self.started {
+            return false;
+        }
+        self.now_ms = now_ms;
+        let mapped = self.mapped.clone();
+        let Some(address) = self
+            .reflexive
+            .iter()
+            .find(|candidate| mapped.as_ref() != Some(*candidate))
+            .map(|candidate| candidate.address.clone())
+        else {
+            return false;
+        };
+        let lease = MappingLease::adopt(now_ms, &address, mapping);
+        self.install_mapped(lease.candidate());
+        self.lease = Some(lease);
+        true
+    }
+
+    /// Whether the half-lease renew should be sent.
+    pub fn mapping_renew_due(&self, now_ms: u64) -> bool {
+        self.lease
+            .as_ref()
+            .is_some_and(|lease| lease.renew_due(now_ms))
+    }
+
+    /// The router extended the lease. The original interval stays.
+    pub fn note_mapping_renewed(&mut self, now_ms: u64, mapping: PortMapping) {
+        let candidate = {
+            let Some(lease) = self.lease.as_mut() else {
+                return;
+            };
+            lease.renewed(now_ms, mapping);
+            lease.candidate()
+        };
+        self.install_mapped(candidate);
+    }
+
+    /// The router forgot the mapping. Stop advertising it.
+    pub fn note_mapping_failed(&mut self) {
+        self.clear_mapped();
+        self.lease = None;
+    }
+
+    fn install_mapped(&mut self, candidate: Candidate) {
+        self.clear_mapped();
+        if !self.reflexive.contains(&candidate) {
+            self.reflexive.push(candidate.clone());
+        }
+        self.mapped = Some(candidate);
+    }
+
+    fn clear_mapped(&mut self) {
+        if let Some(previous) = self.mapped.take() {
+            self.reflexive.retain(|existing| existing != &previous);
+        }
     }
 
     /// Candidates this endpoint would put in a signaling hello.

@@ -12,6 +12,7 @@ mod error;
 mod hash;
 mod identity;
 mod json;
+mod port_map;
 mod punch;
 mod signal;
 mod state;
@@ -33,6 +34,12 @@ pub use identity::{
     open_data, seal_data, session_keys, session_salt, Identity, Purpose, SessionKeys,
 };
 pub use json::{parse_json, JsonValue};
+pub use port_map::{
+    add_port_mapping_body, decode_natpmp_response, encode_natpmp_request, escape_xml,
+    parse_description, renew_interval_ms, resolve_control_url, soap_envelope, ssdp_location,
+    ssdp_search, upnp_error_code, NatpmpError, PortMapping, UpnpDevice, NATPMP_ATTEMPTS,
+    NATPMP_PORT, NATPMP_RETRY_MS, SSDP_WINDOW_MS, UPNP_SERVICE_TYPES,
+};
 pub use punch::{
     ack_packet, close_packet, data_packet, handshake_message, header, hello, keepalive, parse_acks,
     parse_close, parse_data, parse_header, parse_hello, DataPacket, Handshake, PacketHeader,
