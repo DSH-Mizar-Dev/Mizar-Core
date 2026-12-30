@@ -423,6 +423,44 @@ impl CoreHandle {
         )
     }
 
+    /// Queue `session.prompt` that names already-uploaded attachments.
+    ///
+    /// Empty text is omitted. `mode` is omitted when empty. An empty id list,
+    /// a blank id, more than eight ids, or an empty request id is refused.
+    pub fn send_attachments(
+        &self,
+        session_id: String,
+        text: String,
+        request_id: String,
+        mode: String,
+        attachment_ids: Vec<String>,
+    ) -> Result<String, FfiError> {
+        if request_id.is_empty()
+            || attachment_ids.is_empty()
+            || attachment_ids.len() > 8
+            || attachment_ids.iter().any(|id| id.is_empty())
+        {
+            return Err(FfiError::BadPayload);
+        }
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert(
+            "attachmentIds".to_string(),
+            JsonValue::Array(attachment_ids.iter().map(|id| json_string(id)).collect()),
+        );
+        if !mode.is_empty() {
+            fields.insert("mode".to_string(), json_string(&mode));
+        }
+        fields.insert("requestId".to_string(), json_string(&request_id));
+        fields.insert("sessionId".to_string(), json_string(&session_id));
+        if !text.is_empty() {
+            fields.insert("text".to_string(), json_string(&text));
+        }
+        self.begin_call(
+            "session.prompt".to_string(),
+            JsonValue::Object(fields).to_json(),
+        )
+    }
+
     /// Queue `session.cancel` for the running turn.
     pub fn cancel_turn(&self, session_id: String) -> Result<String, FfiError> {
         self.session_call("session.cancel", &session_id)
@@ -1116,6 +1154,36 @@ mod tests {
         assert!(question_frame.contains("\"id\":\"q1\""));
         assert_eq!(
             core.answer_question(String::new(), "{}".to_string()),
+            Err(FfiError::BadPayload)
+        );
+        let attached = core
+            .send_attachments(
+                "s1".to_string(),
+                String::new(),
+                "req-att".to_string(),
+                "steer".to_string(),
+                vec!["a1".to_string(), "a2".to_string()],
+            )
+            .unwrap();
+        let attachments = core.poll(5);
+        let attachment_frame = attachments.iter().find_map(|event| match event {
+            ShellEvent::Outbound { text } if text.contains(&attached) => Some(text.as_str()),
+            _ => None,
+        });
+        let attachment_frame = attachment_frame.expect("attachment frame");
+        assert!(attachment_frame.contains("session.prompt"));
+        assert!(attachment_frame.contains("\"attachmentIds\":[\"a1\",\"a2\"]"));
+        assert!(attachment_frame.contains("\"mode\":\"steer\""));
+        assert!(attachment_frame.contains("\"requestId\":\"req-att\""));
+        assert!(!attachment_frame.contains("\"text\""));
+        assert_eq!(
+            core.send_attachments(
+                "s1".to_string(),
+                "x".to_string(),
+                "req-att-2".to_string(),
+                String::new(),
+                Vec::new(),
+            ),
             Err(FfiError::BadPayload)
         );
     }
