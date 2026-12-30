@@ -93,6 +93,39 @@ pub struct HeaderPair {
     pub value: String,
 }
 
+/// Fields for one `push.register` object.
+///
+/// Optional tokens and `platform` are omitted unless their include flag is set.
+/// An empty `muted_kinds` list omits the key. Version and the observation time
+/// are integers, matching a whole JSON number.
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct PushRegister {
+    /// Device token.
+    pub token: String,
+    /// `ios` when `include_platform` is set.
+    pub include_platform: bool,
+    /// APNs environment.
+    pub environment: String,
+    /// Locale wire code.
+    pub locale: String,
+    /// Phone or pad.
+    pub device_class: String,
+    /// Live Activity payload version.
+    pub live_activity_version: i64,
+    /// When the Live Activity token was observed, in milliseconds.
+    pub observed_at_ms: i64,
+    /// Activity token. Ignored unless `include_live_activity_token` is set.
+    pub live_activity_token: String,
+    /// When false, `liveActivityToken` is omitted.
+    pub include_live_activity_token: bool,
+    /// Start token. Ignored unless `include_start_token` is set.
+    pub live_activity_start_token: String,
+    /// When false, `liveActivityStartToken` is omitted.
+    pub include_start_token: bool,
+    /// Kinds the host must not push. Empty omits the key.
+    pub muted_kinds: Vec<String>,
+}
+
 /// Fields for one `session.settings.apply` object.
 ///
 /// `expected_revision` is an opaque decimal string. It is not parsed as a number.
@@ -640,6 +673,51 @@ impl CoreHandle {
         JsonValue::Object(fields).to_json()
     }
 
+    /// The `push.register` object. Optional keys are omitted, not sent as null.
+    pub fn push_register_json(&self, fields: PushRegister) -> String {
+        let mut body = std::collections::BTreeMap::new();
+        body.insert("deviceClass".to_string(), json_string(&fields.device_class));
+        body.insert("environment".to_string(), json_string(&fields.environment));
+        if fields.include_live_activity_token {
+            body.insert(
+                "liveActivityToken".to_string(),
+                json_string(&fields.live_activity_token),
+            );
+        }
+        body.insert(
+            "liveActivityTokenObservedAt".to_string(),
+            JsonValue::Integer(fields.observed_at_ms),
+        );
+        body.insert(
+            "liveActivityVersion".to_string(),
+            JsonValue::Integer(fields.live_activity_version),
+        );
+        body.insert("locale".to_string(), json_string(&fields.locale));
+        if !fields.muted_kinds.is_empty() {
+            body.insert(
+                "mutedKinds".to_string(),
+                JsonValue::Array(
+                    fields
+                        .muted_kinds
+                        .iter()
+                        .map(|kind| json_string(kind))
+                        .collect(),
+                ),
+            );
+        }
+        if fields.include_platform {
+            body.insert("platform".to_string(), json_string("ios"));
+        }
+        if fields.include_start_token {
+            body.insert(
+                "liveActivityStartToken".to_string(),
+                json_string(&fields.live_activity_start_token),
+            );
+        }
+        body.insert("token".to_string(), json_string(&fields.token));
+        JsonValue::Object(body).to_json()
+    }
+
     /// Queue `session.cancel` for the running turn.
     pub fn cancel_turn(&self, session_id: String) -> Result<String, FfiError> {
         self.session_call("session.cancel", &session_id)
@@ -1175,8 +1253,8 @@ fn record(command: &Command) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        CallState, Command, CoreHandle, EventPull, FfiError, HeaderPair, SettingsApply, ShellEvent,
-        SnapshotDomain,
+        CallState, Command, CoreHandle, EventPull, FfiError, HeaderPair, PushRegister,
+        SettingsApply, ShellEvent, SnapshotDomain,
     };
 
     fn direct(authority: &str) -> Command {
@@ -1469,6 +1547,42 @@ mod tests {
         assert!(core
             .session_operation_status_json("operation-1".to_string(), String::new(), String::new())
             .is_empty());
+        let registered = core.push_register_json(PushRegister {
+            token: "tok".to_string(),
+            include_platform: false,
+            environment: "production".to_string(),
+            locale: "zh".to_string(),
+            device_class: "phone".to_string(),
+            live_activity_version: 2,
+            observed_at_ms: 1_798_670_574_764,
+            live_activity_token: String::new(),
+            include_live_activity_token: false,
+            live_activity_start_token: String::new(),
+            include_start_token: false,
+            muted_kinds: vec!["tool".to_string()],
+        });
+        assert!(registered.contains("\"liveActivityVersion\":2"));
+        assert!(registered.contains("\"liveActivityTokenObservedAt\":1798670574764"));
+        assert!(registered.contains("\"mutedKinds\":[\"tool\"]"));
+        assert!(!registered.contains("platform"));
+        assert!(!registered.contains("liveActivityToken\""));
+        let monitor = core.push_register_json(PushRegister {
+            token: "tok".to_string(),
+            include_platform: true,
+            environment: "production".to_string(),
+            locale: "zh".to_string(),
+            device_class: "phone".to_string(),
+            live_activity_version: 2,
+            observed_at_ms: 1,
+            live_activity_token: "card".to_string(),
+            include_live_activity_token: true,
+            live_activity_start_token: String::new(),
+            include_start_token: false,
+            muted_kinds: Vec::new(),
+        });
+        assert!(monitor.contains("\"platform\":\"ios\""));
+        assert!(monitor.contains("\"liveActivityToken\":\"card\""));
+        assert!(!monitor.contains("mutedKinds"));
     }
 
     #[test]
