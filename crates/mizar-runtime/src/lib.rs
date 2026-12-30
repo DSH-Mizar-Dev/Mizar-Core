@@ -1,13 +1,15 @@
 //! Command, snapshot, and event runtime that phone shells call.
 //!
-//! This slice is the pure decision layer: route policy, reconnect plans,
-//! backoff, poll recovery, the running-poll state machine, and the link
-//! watchdog. Sockets stay outside. Shells apply the returned actions.
+//! Route policy, reconnect plans, backoff, poll recovery, the running poll,
+//! and the link watchdog stay pure decisions. `Connection` is the synchronous
+//! socket pump: the shell injects the socket, and the clock is an `i64` the
+//! caller advances. Nothing here opens a network connection or sleeps.
 //!
 //! Platform capabilities (keychain, push token, StoreKit, Bonjour results)
 //! arrive later as inputs. Live Activity extensions do not link this crate.
 
 mod backoff;
+mod connection;
 mod endpoint;
 mod local_network;
 mod poll_recovery;
@@ -17,6 +19,10 @@ mod running_poll;
 mod watchdog;
 
 pub use backoff::Backoff;
+pub use connection::{
+    CallOutcome, CallRequest, Configuration, ConnectFailure, Connection, Handshake, Inbound,
+    P2pRoute, RequestError, ScriptedSocket, StreamItem, UpgradeRefused,
+};
 pub use endpoint::Endpoint;
 pub use local_network::{host_of, is_local, is_loopback, reason_not_local};
 pub use poll_recovery::{PollRecovery, FAILURES_BEFORE_RECONNECT, MINIMUM_INTERVAL_MS};
