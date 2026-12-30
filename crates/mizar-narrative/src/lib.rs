@@ -1,10 +1,26 @@
-//! Narrative state machines. Slice S1 fills this crate from the iOS 1.0.4 reducer.
+//! Narrative reducer and dance-B flow from iOS 1.0.4.
 //!
-//! The crate exists in the initial workspace so later commits do not add a
-//! `Cargo.toml` (the workspace pre-commit hook treats any new `version` line as
-//! an app version bump).
+//! `NarrativeFlow` partitions, coalesces, and lays out process rows.
+//! `NarrativeReducer` applies `narrative.update`, `narrative.answer`, and
+//! session snapshots. Desktop `text` answers and a string `full` field are the
+//! legacy host shapes decoded with the models.
 
-/// Placeholder until the narrative slice lands. Callers must not treat this as behavior.
-pub fn slice_pending() -> &'static str {
-    "narrative"
-}
+mod codec;
+mod flow;
+mod models;
+mod reducer;
+
+pub use codec::DecodeError;
+pub use flow::{
+    AssistantContentEntry, AssistantContentVisibility, ConversationTurn, NarrativeFlow,
+    NarrativeFlowPartition, NarrativeTurnLayout, NarrativeTurnLayoutItem, NarrativeTurnRole,
+    NarrativeTurnRow, TurnLayoutInput,
+};
+pub use mizar_protocol::{parse_json, JsonValue};
+pub use models::{
+    DelegationProvenance, DelegationTarget, NarrativeAction, NarrativeActionKind,
+    NarrativeActionStatus, NarrativeAnswerEvent, NarrativeAnswerState, NarrativeEvent,
+    NarrativePhase, NarrativeState, NarrativeThinking, NarrativeUpdateEvent,
+    SessionNarrativeSnapshot, TurnNarrativeSegment,
+};
+pub use reducer::{NarrativeReducer, NarrativeStore};
