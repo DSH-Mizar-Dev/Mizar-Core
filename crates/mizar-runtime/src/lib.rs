@@ -15,6 +15,7 @@ mod connection;
 mod endpoint;
 mod local_network;
 mod mailbox;
+mod os_socket;
 mod poll_recovery;
 mod port_map;
 mod punch_engine;
@@ -35,6 +36,7 @@ pub use local_network::{host_of, is_local, is_loopback, reason_not_local};
 pub use mailbox::{
     CoreEvent, DomainSnapshot, Mailbox, SnapshotDomain, MAILBOX_CAPACITY, SNAPSHOT_INTERVAL_MS,
 };
+pub use os_socket::{BoundTcp, BoundUdp, TcpPipe, UdpDatagram};
 pub use poll_recovery::{PollRecovery, FAILURES_BEFORE_RECONNECT, MINIMUM_INTERVAL_MS};
 pub use port_map::{MappingLease, OpenerOut, OpenerSpec, PortOpener};
 pub use punch_engine::{Datagram, Intent, Policy, PunchEngine, PunchEngineError, SocketAddr};
