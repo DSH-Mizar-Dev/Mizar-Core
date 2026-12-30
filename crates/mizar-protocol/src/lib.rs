@@ -4,12 +4,17 @@
 //! desktop host and the 1.0.4 phone already agree on. Business orchestration
 //! lives in `mizar-runtime`.
 
+mod envelope;
 mod error;
 mod json;
 mod state;
 mod state_frame;
 mod wire;
 
+pub use envelope::{
+    ClientFrame, EnvelopeError, ErrorCode, Hello, HelloResponse, MizarError, PairRequest,
+    PairResponse, ServerFrame, WelcomeFrame,
+};
 pub use error::{FrameError, JsonError};
 pub use json::{parse_json, JsonValue};
 pub use state::{SessionState, StateKind, Tone};
