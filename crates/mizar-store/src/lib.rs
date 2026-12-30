@@ -26,8 +26,8 @@ pub use conversation::{
 pub use date::SwiftDate;
 pub use error::StoreError;
 pub use narrative::{
-    DelegationProvenance, DelegationTarget, NarrativeAction, NarrativeThinking,
-    TurnNarrativeSegment,
+    DelegationProvenance, DelegationTarget, NarrativeAction, NarrativeActionKind,
+    NarrativeActionStatus, NarrativePhase, NarrativeThinking, TurnNarrativeSegment,
 };
 pub use preview::{
     load_preview_entry, preview_file_path, preview_meta_path, store_preview_entry,

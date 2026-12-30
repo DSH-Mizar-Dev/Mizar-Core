@@ -10,5 +10,6 @@ description = "On-disk cache formats compatible with the iOS 1.0.4 local stores.
 
 [dependencies]
 mizar-protocol.workspace = true
+mizar-narrative.workspace = true
 serde.workspace = true
 serde_json.workspace = true

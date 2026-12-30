@@ -5,6 +5,8 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+use mizar_narrative::{NarrativeAction, NarrativeActionKind, TurnNarrativeSegment};
+
 use crate::path::{last_path_component, normalize_path, split_path};
 use crate::preview::PreviewHistoryItem;
 
@@ -24,47 +26,6 @@ pub struct SessionTurn {
     pub turn: Option<i64>,
     pub last_turn: Option<i64>,
     pub files: Vec<DeliveredFile>,
-}
-
-/// What one micro-action is. Only write, edit, and group children affect files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActionKind {
-    Read,
-    Write,
-    Edit,
-    Search,
-    Command,
-    Browser,
-    Remote,
-    Subagent,
-    Tool,
-    Group,
-}
-
-/// One narrative action, reduced to the fields the file fold reads.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NarrativeAction {
-    pub kind: ActionKind,
-    pub target: Option<String>,
-    pub file_path: Option<String>,
-    pub added_lines: Option<i64>,
-    pub deleted_lines: Option<i64>,
-    pub children: Vec<NarrativeAction>,
-}
-
-/// One process row. `anchor_seq` is a log position and is ordered as `i64`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NarrativeSegment {
-    pub segment_id: String,
-    pub turn: Option<i64>,
-    pub anchor_seq: Option<i64>,
-    pub actions: Vec<NarrativeAction>,
-}
-
-/// Segments the fold walks. Order in this vec is not the reading order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NarrativeFold {
-    pub segments: Vec<NarrativeSegment>,
 }
 
 /// One working-tree path the fold can match a preview against.
@@ -264,7 +225,7 @@ pub fn match_git_path<'a>(
 /// was given and is not capped here — the cap is [`crate::PreviewHistory`].
 pub fn aggregate_files(
     turns: &[SessionTurn],
-    narrative: Option<&NarrativeFold>,
+    narrative: Option<&[TurnNarrativeSegment]>,
     preview_history: &[PreviewHistoryItem],
     cached_ids: &HashSet<String>,
     workspace_root: Option<&str>,
@@ -278,10 +239,10 @@ pub fn aggregate_files(
     };
     fold.record_delivered(turns);
     if let Some(narrative) = narrative {
-        let mut segments: Vec<&NarrativeSegment> = narrative.segments.iter().collect();
-        segments.sort_by(|left, right| reading_order(left, right));
+        let mut segments: Vec<&TurnNarrativeSegment> = narrative.iter().collect();
+        segments.sort_by(|left, right| TurnNarrativeSegment::reading_order(left, right));
         for segment in segments {
-            fold.record(&segment.actions, segment.turn);
+            fold.record(&segment.items, segment.turn);
         }
     }
     let outputs = fold.ordered();
@@ -295,17 +256,6 @@ pub fn aggregate_files(
     SessionFilesSnapshot {
         outputs,
         preview_history,
-    }
-}
-
-fn reading_order(left: &NarrativeSegment, right: &NarrativeSegment) -> Ordering {
-    match (left.anchor_seq, right.anchor_seq) {
-        (Some(left_anchor), Some(right_anchor)) if left_anchor != right_anchor => {
-            left_anchor.cmp(&right_anchor)
-        }
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        _ => left.segment_id.cmp(&right.segment_id),
     }
 }
 
@@ -378,7 +328,10 @@ impl<'a> Fold<'a> {
 
     fn record(&mut self, actions: &[NarrativeAction], turn: Option<i64>) {
         for action in actions {
-            if matches!(action.kind, ActionKind::Write | ActionKind::Edit) {
+            if matches!(
+                action.kind,
+                NarrativeActionKind::Write | NarrativeActionKind::Edit
+            ) {
                 self.appearance += 1;
                 self.apply(action, turn);
             }
@@ -405,8 +358,8 @@ impl<'a> Fold<'a> {
             bucket.preview_path.clone_from(&resolved.preview_path);
         }
         match action.kind {
-            ActionKind::Write => bucket.is_created = true,
-            ActionKind::Edit => bucket.is_modified = true,
+            NarrativeActionKind::Write => bucket.is_created = true,
+            NarrativeActionKind::Edit => bucket.is_modified = true,
             _ => {}
         }
         bucket.added_lines += action.added_lines.unwrap_or(0);

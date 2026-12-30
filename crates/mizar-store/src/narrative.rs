@@ -1,9 +1,11 @@
 //! Narrative rows and delegation lineage stored on a conversation.
 //!
-//! Unknown phase, kind, and status strings are kept. iOS 1.0.4 maps an unknown
-//! phase to `running`, an unknown kind to `tool`, and an unknown status to
-//! `done`; rewriting those would change the file. Missing keys still take the
-//! Swift defaults, because the encoder always writes the non-optional fields.
+//! The structs live in `mizar-narrative`. This module only reads and writes the
+//! 1.0.4 file. Unknown phase, kind, and status strings stay in the label fields.
+//! The enum on the same value is the mapped word the state machine reads:
+//! unknown phase becomes `running`, unknown kind `tool`, unknown status `done`.
+//! Missing keys still take the Swift defaults, because the encoder always writes
+//! the non-optional fields.
 
 use std::collections::BTreeMap;
 
@@ -15,77 +17,20 @@ use crate::jsonext::{
     opt_i64, opt_object, opt_str, req_str, string_or, ObjectBuilder,
 };
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DelegationTarget {
-    pub delegation_id: String,
-    pub route: String,
-    pub target_host_id: Option<String>,
-    pub target_host_name: String,
-    pub target_engine: String,
-    pub target_session_id: String,
-    pub archived: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DelegationProvenance {
-    pub delegation_id: String,
-    pub route: String,
-    pub caller_host_id: String,
-    pub caller_host_name: String,
-    pub caller_engine: String,
-    pub caller_session_id: String,
-    pub caller_title: Option<String>,
-    pub prompt_preview: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct NarrativeThinking {
-    pub active: bool,
-    pub started_at: Option<i64>,
-    pub elapsed_ms: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct NarrativeAction {
-    pub id: String,
-    pub kind: String,
-    pub status: String,
-    pub present_text: String,
-    pub past_text: String,
-    pub target: Option<String>,
-    pub file_path: Option<String>,
-    pub file_ext: Option<String>,
-    pub line_range: Option<String>,
-    pub added_lines: Option<i64>,
-    pub deleted_lines: Option<i64>,
-    pub started_at: Option<i64>,
-    pub ended_at: Option<i64>,
-    pub long_running: bool,
-    pub delegation: Option<DelegationTarget>,
-    pub children: Vec<NarrativeAction>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct TurnNarrativeSegment {
-    pub segment_id: String,
-    pub turn: Option<i64>,
-    pub anchor_seq: Option<i64>,
-    pub phase: String,
-    pub focus: String,
-    pub summary: Option<String>,
-    pub started_at: i64,
-    pub ended_at: Option<i64>,
-    pub thinking: Option<NarrativeThinking>,
-    pub items: Vec<NarrativeAction>,
-}
+pub use mizar_narrative::{
+    DelegationProvenance, DelegationTarget, NarrativeAction, NarrativeActionKind,
+    NarrativeActionStatus, NarrativePhase, NarrativeThinking, TurnNarrativeSegment,
+};
 
 pub(crate) fn decode_segment(value: &JsonValue) -> Result<TurnNarrativeSegment, StoreError> {
     let map = expect_object(value, "narratives")?;
+    let (phase, phase_label) = NarrativePhase::preserving(&req_str(map, "phase")?);
     Ok(TurnNarrativeSegment {
         segment_id: req_str(map, "segmentId")?,
         turn: opt_i64(map, "turn")?,
         anchor_seq: opt_i64(map, "anchorSeq")?,
-        phase: req_str(map, "phase")?,
+        phase,
+        phase_label,
         focus: string_or(map, "focus", "")?,
         summary: opt_str(map, "summary")?,
         started_at: i64_or(map, "startedAt", 0)?,
@@ -111,10 +56,15 @@ fn decode_thinking(map: &BTreeMap<String, JsonValue>) -> Result<NarrativeThinkin
 
 fn decode_action(value: &JsonValue) -> Result<NarrativeAction, StoreError> {
     let map = expect_object(value, "items")?;
+    let (kind, kind_label) = NarrativeActionKind::preserving(&string_or(map, "kind", "tool")?);
+    let (status, status_label) =
+        NarrativeActionStatus::preserving(&string_or(map, "status", "done")?);
     Ok(NarrativeAction {
         id: req_str(map, "id")?,
-        kind: string_or(map, "kind", "tool")?,
-        status: string_or(map, "status", "done")?,
+        kind,
+        kind_label,
+        status,
+        status_label,
         present_text: string_or(map, "presentText", "")?,
         past_text: string_or(map, "pastText", "")?,
         target: opt_str(map, "target")?,
@@ -168,7 +118,7 @@ pub(crate) fn encode_segment(segment: &TurnNarrativeSegment) -> Result<JsonValue
     object.field("segmentId", json_str(&segment.segment_id));
     object.optional("turn", segment.turn.map(json_i64));
     object.optional("anchorSeq", segment.anchor_seq.map(json_i64));
-    object.field("phase", json_str(&segment.phase));
+    object.field("phase", json_str(segment.wire_phase()));
     object.field("focus", json_str(&segment.focus));
     object.optional("summary", segment.summary.as_deref().map(json_str));
     object.field("startedAt", json_i64(segment.started_at));
@@ -195,8 +145,8 @@ fn encode_actions(actions: &[NarrativeAction]) -> Result<Vec<JsonValue>, StoreEr
 fn encode_action(action: &NarrativeAction) -> Result<JsonValue, StoreError> {
     let mut object = ObjectBuilder::new();
     object.field("id", json_str(&action.id));
-    object.field("kind", json_str(&action.kind));
-    object.field("status", json_str(&action.status));
+    object.field("kind", json_str(action.wire_kind()));
+    object.field("status", json_str(action.wire_status()));
     object.field("presentText", json_str(&action.present_text));
     object.field("pastText", json_str(&action.past_text));
     object.optional("target", action.target.as_deref().map(json_str));

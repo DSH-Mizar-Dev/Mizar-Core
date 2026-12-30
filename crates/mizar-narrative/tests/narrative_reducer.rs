@@ -1179,11 +1179,17 @@ fn dropped_link_marks_only_the_live_row_interrupted() {
 fn unknown_phase_kind_and_status_fall_back() {
     let segment = TurnNarrativeSegment::from_json(r#"{"segmentId":"seg","phase":"nope"}"#).unwrap();
     assert_eq!(segment.phase, NarrativePhase::Running);
+    assert!(segment.phase_label.is_none());
+    assert_eq!(segment.wire_phase(), "running");
     assert_eq!(segment.started_at, 0);
     assert!(segment.focus.is_empty());
     let action = NarrativeAction::from_json(r#"{"id":"a","kind":"nope","status":"nope"}"#).unwrap();
     assert_eq!(action.kind, NarrativeActionKind::Tool);
     assert_eq!(action.status, NarrativeActionStatus::Done);
+    assert!(action.kind_label.is_none());
+    assert!(action.status_label.is_none());
+    assert_eq!(action.wire_kind(), "tool");
+    assert_eq!(action.wire_status(), "done");
     assert!(action.present_text.is_empty());
     assert!(!action.long_running);
     assert!(action.children.is_empty());
@@ -1251,7 +1257,9 @@ fn row(
     NarrativeAction {
         id: id.into(),
         kind,
+        kind_label: None,
         status,
+        status_label: None,
         present_text: format!("正在分析 {target}"),
         past_text: format!("已分析 {target}"),
         target: Some(target.into()),
@@ -1280,6 +1288,7 @@ fn segment(
         turn,
         anchor_seq: anchor,
         phase,
+        phase_label: None,
         focus: "正在查阅源代码".into(),
         summary: None,
         started_at: 1,
@@ -1313,6 +1322,7 @@ fn claimed_segment(
         turn,
         anchor_seq: None,
         phase,
+        phase_label: None,
         focus: focus.into(),
         summary: None,
         started_at,
@@ -1336,6 +1346,7 @@ fn live_segment(
         turn,
         anchor_seq: anchor,
         phase,
+        phase_label: None,
         focus: focus.into(),
         summary: if phase == NarrativePhase::Completed {
             Some("完成".into())

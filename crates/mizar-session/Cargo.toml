@@ -10,3 +10,7 @@ description = "Session directory, file aggregation, and history-sync decisions."
 
 [dependencies]
 mizar-protocol.workspace = true
+mizar-narrative.workspace = true
+
+[dev-dependencies]
+mizar-narrative.workspace = true

@@ -11,9 +11,10 @@ use mizar_store::{
     sent_media_session_directory, stash_path, store_conversation, store_preview_entry,
     store_sent_media_index, store_stash, unexpired_stash, CachedConversation, ConversationItem,
     ConversationTurn, DelegationProvenance, DelegationTarget, DeliveredFile, MessageRole,
-    NarrativeAction, NarrativeThinking, PreviewCacheEntry, PreviewCacheKey, SentMediaBundle,
-    SentMediaItem, SessionStatsFrame, StashedReplay, StoreError, StreamReplay, StreamReplayEntry,
-    SwiftDate, TokenUsage, TurnNarrativeSegment, TurnTokenUsage, SEQ_PRECISION_LIMIT,
+    NarrativeAction, NarrativeActionKind, NarrativeActionStatus, NarrativePhase, NarrativeThinking,
+    PreviewCacheEntry, PreviewCacheKey, SentMediaBundle, SentMediaItem, SessionStatsFrame,
+    StashedReplay, StoreError, StreamReplay, StreamReplayEntry, SwiftDate, TokenUsage,
+    TurnNarrativeSegment, TurnTokenUsage, SEQ_PRECISION_LIMIT,
 };
 
 const OPENCODE_SEQ: i64 = 1_798_025_100_803_000_001;
@@ -169,7 +170,8 @@ fn opencode_seq_round_trips_in_conversation_cache() {
             segment_id: "seg".to_string(),
             turn: Some(3),
             anchor_seq: Some(OPENCODE_SEQ),
-            phase: "running".to_string(),
+            phase: NarrativePhase::Running,
+            phase_label: None,
             focus: "查阅".to_string(),
             summary: None,
             started_at: 1,
@@ -181,8 +183,10 @@ fn opencode_seq_round_trips_in_conversation_cache() {
             }),
             items: vec![NarrativeAction {
                 id: "act".to_string(),
-                kind: "read".to_string(),
-                status: "done".to_string(),
+                kind: NarrativeActionKind::Read,
+                kind_label: None,
+                status: NarrativeActionStatus::Done,
+                status_label: None,
                 present_text: "reading".to_string(),
                 past_text: "read".to_string(),
                 target: Some("report.md".to_string()),
@@ -309,6 +313,29 @@ fn optional_fields_are_omitted_and_unknown_kind_is_kept() {
     assert!(again.contains("\"kind\":\"plugin\""));
     let round = CachedConversation::from_json(&again).unwrap();
     assert_eq!(round.items, decoded.items);
+}
+
+#[test]
+fn unknown_narrative_labels_stay_in_the_file() {
+    let raw = r#"{"sessionId":"s","items":[],"syncedAt":0,"hasMore":false,"narratives":[{"segmentId":"seg","phase":"dreaming","focus":"","startedAt":0,"items":[{"id":"a","kind":"notice","status":"paused","presentText":"","pastText":"","longRunning":false,"children":[]}]}]}"#;
+    let decoded = CachedConversation::from_json(raw).unwrap();
+    let segment = &decoded.narratives.as_ref().unwrap()[0];
+    assert_eq!(segment.phase, NarrativePhase::Running);
+    assert_eq!(segment.phase_label.as_deref(), Some("dreaming"));
+    assert_eq!(segment.wire_phase(), "dreaming");
+    let action = &segment.items[0];
+    assert_eq!(action.kind, NarrativeActionKind::Tool);
+    assert_eq!(action.kind_label.as_deref(), Some("notice"));
+    assert_eq!(action.status, NarrativeActionStatus::Done);
+    assert_eq!(action.status_label.as_deref(), Some("paused"));
+    assert_eq!(action.wire_kind(), "notice");
+    assert_eq!(action.wire_status(), "paused");
+    let again = decoded.to_json().unwrap();
+    assert!(again.contains("\"phase\":\"dreaming\""), "{again}");
+    assert!(again.contains("\"kind\":\"notice\""), "{again}");
+    assert!(again.contains("\"status\":\"paused\""), "{again}");
+    let round = CachedConversation::from_json(&again).unwrap();
+    assert_eq!(round.narratives, decoded.narratives);
 }
 
 #[test]
@@ -604,7 +631,7 @@ fn record(stored: f64) -> StashedReplay {
                 interval: 4,
                 state: 5,
                 text: "body".to_string(),
-                is_final: false,
+                r#final: false,
             }],
         },
         ended_at: None,

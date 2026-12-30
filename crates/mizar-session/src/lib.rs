@@ -9,9 +9,8 @@ mod path;
 mod preview;
 
 pub use files::{
-    aggregate_files, match_git_path, ActionKind, DeliveredFile, GitFileEntry, NarrativeAction,
-    NarrativeFold, NarrativeSegment, PreviewKind, SessionFilesSnapshot, SessionOutputFile,
-    SessionPreviewRecord, SessionTurn,
+    aggregate_files, match_git_path, DeliveredFile, GitFileEntry, PreviewKind,
+    SessionFilesSnapshot, SessionOutputFile, SessionPreviewRecord, SessionTurn,
 };
 pub use history::{
     history_is_current, needs_seq_precision_repair, CachedHistory, MessagesCursor,

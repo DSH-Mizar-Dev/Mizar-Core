@@ -76,6 +76,7 @@ impl NarrativeReducer {
                 continue;
             }
             segment.phase = NarrativePhase::Interrupted;
+            segment.phase_label = None;
             if !focus.is_empty() {
                 segment.focus = focus.to_string();
             }

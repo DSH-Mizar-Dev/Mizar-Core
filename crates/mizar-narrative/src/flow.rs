@@ -533,7 +533,9 @@ fn make_group(target: &str, children: Vec<NarrativeAction>) -> NarrativeAction {
     NarrativeAction {
         id: group_id(&children),
         kind: NarrativeActionKind::Group,
+        kind_label: None,
         status,
+        status_label: None,
         present_text,
         past_text,
         target: Some(target.to_string()),

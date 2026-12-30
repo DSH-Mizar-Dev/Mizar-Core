@@ -2,10 +2,11 @@
 
 use std::collections::HashSet;
 
+use mizar_narrative::{NarrativeAction, NarrativeActionKind, NarrativePhase, TurnNarrativeSegment};
 use mizar_session::{
-    aggregate_files, match_git_path, normalize_path, ActionKind, DeliveredFile, GitFileEntry,
-    NarrativeAction, NarrativeFold, NarrativeSegment, PreviewHistory, PreviewHistoryItem,
-    PreviewKind, PreviewTarget, SessionTurn, PREVIEW_HISTORY_LIMIT, SEQ_PRECISION_LIMIT,
+    aggregate_files, match_git_path, normalize_path, DeliveredFile, GitFileEntry, PreviewHistory,
+    PreviewHistoryItem, PreviewKind, PreviewTarget, SessionTurn, PREVIEW_HISTORY_LIMIT,
+    SEQ_PRECISION_LIMIT,
 };
 
 fn target(session_id: &str, path: &str, detail: Option<&str>) -> PreviewTarget {
@@ -40,7 +41,7 @@ fn delivered(path: &str, detail: Option<&str>) -> DeliveredFile {
 }
 
 fn action(
-    kind: ActionKind,
+    kind: NarrativeActionKind,
     path: Option<&str>,
     target_name: Option<&str>,
     added: Option<i64>,
@@ -48,11 +49,23 @@ fn action(
     children: Vec<NarrativeAction>,
 ) -> NarrativeAction {
     NarrativeAction {
+        id: "act".to_string(),
         kind,
+        kind_label: None,
+        status: mizar_narrative::NarrativeActionStatus::Done,
+        status_label: None,
+        present_text: String::new(),
+        past_text: String::new(),
         target: target_name.map(str::to_string),
         file_path: path.map(str::to_string),
+        file_ext: None,
+        line_range: None,
         added_lines: added,
         deleted_lines: deleted,
+        started_at: None,
+        ended_at: None,
+        long_running: false,
+        delegation: None,
         children,
     }
 }
@@ -65,7 +78,7 @@ fn edit(
     children: Vec<NarrativeAction>,
 ) -> NarrativeAction {
     action(
-        ActionKind::Edit,
+        NarrativeActionKind::Edit,
         path,
         target_name,
         added,
@@ -79,17 +92,24 @@ fn segment(
     turn_number: i64,
     anchor: i64,
     items: Vec<NarrativeAction>,
-) -> NarrativeSegment {
-    NarrativeSegment {
+) -> TurnNarrativeSegment {
+    TurnNarrativeSegment {
         segment_id: id.to_string(),
         turn: Some(turn_number),
         anchor_seq: Some(anchor),
-        actions: items,
+        phase: NarrativePhase::Running,
+        phase_label: None,
+        focus: String::new(),
+        summary: None,
+        started_at: 0,
+        ended_at: None,
+        thinking: None,
+        items,
     }
 }
 
-fn fold(segments: Vec<NarrativeSegment>) -> NarrativeFold {
-    NarrativeFold { segments }
+fn fold(segments: Vec<TurnNarrativeSegment>) -> Vec<TurnNarrativeSegment> {
+    segments
 }
 
 #[test]
@@ -236,7 +256,7 @@ fn normalizes_paths() {
 #[test]
 fn merges_delivered_and_modified_without_duplicating_lines() {
     let nested = action(
-        ActionKind::Group,
+        NarrativeActionKind::Group,
         None,
         None,
         None,
@@ -250,7 +270,7 @@ fn merges_delivered_and_modified_without_duplicating_lines() {
         )],
     );
     let outer = action(
-        ActionKind::Group,
+        NarrativeActionKind::Group,
         None,
         None,
         None,
@@ -310,7 +330,7 @@ fn orders_delivered_before_modified() {
             8,
             8,
             vec![action(
-                ActionKind::Write,
+                NarrativeActionKind::Write,
                 Some("src/newer.swift"),
                 None,
                 Some(4),
@@ -541,7 +561,14 @@ fn nameless_write_uses_file_fallback() {
             "seg",
             1,
             1,
-            vec![action(ActionKind::Write, None, None, None, None, vec![])],
+            vec![action(
+                NarrativeActionKind::Write,
+                None,
+                None,
+                None,
+                None,
+                vec![],
+            )],
         )])),
         &[],
         &HashSet::new(),
@@ -607,7 +634,7 @@ fn anchor_seq_orders_as_i64_past_the_f64_limit() {
             1,
             limit + 1,
             vec![action(
-                ActionKind::Write,
+                NarrativeActionKind::Write,
                 Some("a.swift"),
                 None,
                 Some(1),
@@ -620,7 +647,7 @@ fn anchor_seq_orders_as_i64_past_the_f64_limit() {
             1,
             limit,
             vec![action(
-                ActionKind::Write,
+                NarrativeActionKind::Write,
                 Some("b.swift"),
                 None,
                 Some(1),

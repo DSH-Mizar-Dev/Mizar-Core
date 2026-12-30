@@ -25,25 +25,7 @@ pub const STASH_DIRECTORY: &str = "MizarStash";
 /// Seven days, the lifetime `StashReplayStore` uses by default.
 pub const STASH_LIFETIME_SECS: f64 = 7.0 * 24.0 * 60.0 * 60.0;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct StreamReplayEntry {
-    pub interval: u32,
-    pub state: u8,
-    pub text: String,
-    /// JSON key `final`.
-    pub is_final: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct StreamReplay {
-    pub session_id: Option<String>,
-    pub turn: Option<i64>,
-    pub state: u8,
-    pub interval: u32,
-    pub text_seq: u32,
-    pub truncated: bool,
-    pub entries: Vec<StreamReplayEntry>,
-}
+pub use mizar_narrative::{StreamReplay, StreamReplayEntry};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StashedReplay {
@@ -159,7 +141,7 @@ fn decode_entry(value: &JsonValue) -> Result<StreamReplayEntry, StoreError> {
         interval: req_u32(map, "interval")?,
         state: req_u8(map, "state")?,
         text: string_or(map, "text", "")?,
-        is_final: bool_or(map, "final", false)?,
+        r#final: bool_or(map, "final", false)?,
     })
 }
 
@@ -193,7 +175,7 @@ fn encode_replay(replay: &StreamReplay) -> Result<JsonValue, StoreError> {
         nested.field("interval", json_i64(i64::from(entry.interval)));
         nested.field("state", json_i64(i64::from(entry.state)));
         nested.field("text", json_str(&entry.text));
-        nested.field("final", json_bool(entry.is_final));
+        nested.field("final", json_bool(entry.r#final));
         entries.push(nested.finish());
     }
     object.field("entries", JsonValue::Array(entries));

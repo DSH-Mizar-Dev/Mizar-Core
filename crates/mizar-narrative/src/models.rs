@@ -32,7 +32,7 @@ impl NarrativePhase {
         }
     }
 
-    pub(crate) fn as_wire(self) -> &'static str {
+    pub fn as_wire(self) -> &'static str {
         match self {
             Self::Starting => "starting",
             Self::Running => "running",
@@ -41,6 +41,17 @@ impl NarrativePhase {
             Self::Completed => "completed",
             Self::Interrupted => "interrupted",
             Self::Stalled => "stalled",
+        }
+    }
+
+    /// Disk decode. The enum is what the state machine reads. A label is kept
+    /// only when the file text is not that canonical word.
+    pub fn preserving(raw: &str) -> (Self, Option<String>) {
+        let mapped = Self::from_wire(raw);
+        if mapped.as_wire() == raw {
+            (mapped, None)
+        } else {
+            (mapped, Some(raw.to_string()))
         }
     }
 
@@ -84,7 +95,7 @@ impl NarrativeActionKind {
         }
     }
 
-    pub(crate) fn as_wire(self) -> &'static str {
+    pub fn as_wire(self) -> &'static str {
         match self {
             Self::Read => "read",
             Self::Write => "write",
@@ -96,6 +107,16 @@ impl NarrativeActionKind {
             Self::Subagent => "subagent",
             Self::Tool => "tool",
             Self::Group => "group",
+        }
+    }
+
+    /// Disk decode. Unknown text maps to `Tool` and is returned as the label.
+    pub fn preserving(raw: &str) -> (Self, Option<String>) {
+        let mapped = Self::from_wire(raw);
+        if mapped.as_wire() == raw {
+            (mapped, None)
+        } else {
+            (mapped, Some(raw.to_string()))
         }
     }
 }
@@ -122,13 +143,23 @@ impl NarrativeActionStatus {
         }
     }
 
-    pub(crate) fn as_wire(self) -> &'static str {
+    pub fn as_wire(self) -> &'static str {
         match self {
             Self::Running => "running",
             Self::Done => "done",
             Self::Failed => "failed",
             Self::Rejected => "rejected",
             Self::Interrupted => "interrupted",
+        }
+    }
+
+    /// Disk decode. Unknown text maps to `Done` and is returned as the label.
+    pub fn preserving(raw: &str) -> (Self, Option<String>) {
+        let mapped = Self::from_wire(raw);
+        if mapped.as_wire() == raw {
+            (mapped, None)
+        } else {
+            (mapped, Some(raw.to_string()))
         }
     }
 }
@@ -172,7 +203,12 @@ pub struct DelegationProvenance {
 pub struct NarrativeAction {
     pub id: String,
     pub kind: NarrativeActionKind,
+    /// Original kind text when it is not [`NarrativeActionKind::as_wire`].
+    /// Live updates leave this empty so a later encode writes the mapped word.
+    pub kind_label: Option<String>,
     pub status: NarrativeActionStatus,
+    /// Original status text when it is not [`NarrativeActionStatus::as_wire`].
+    pub status_label: Option<String>,
     pub present_text: String,
     pub past_text: String,
     pub target: Option<String>,
@@ -192,6 +228,20 @@ impl NarrativeAction {
     pub fn is_settled(&self) -> bool {
         self.status != NarrativeActionStatus::Running
     }
+
+    /// Word written back to a conversation file.
+    pub fn wire_kind(&self) -> &str {
+        self.kind_label
+            .as_deref()
+            .unwrap_or_else(|| self.kind.as_wire())
+    }
+
+    /// Word written back to a conversation file.
+    pub fn wire_status(&self) -> &str {
+        self.status_label
+            .as_deref()
+            .unwrap_or_else(|| self.status.as_wire())
+    }
 }
 
 /// One process row and the actions that belong under it.
@@ -201,6 +251,8 @@ pub struct TurnNarrativeSegment {
     pub turn: Option<i64>,
     pub anchor_seq: Option<i64>,
     pub phase: NarrativePhase,
+    /// Original phase text when it is not [`NarrativePhase::as_wire`].
+    pub phase_label: Option<String>,
     pub focus: String,
     pub summary: Option<String>,
     pub started_at: i64,
@@ -212,6 +264,13 @@ pub struct TurnNarrativeSegment {
 impl TurnNarrativeSegment {
     pub fn is_live(&self) -> bool {
         self.phase.is_live()
+    }
+
+    /// Word written back to a conversation file.
+    pub fn wire_phase(&self) -> &str {
+        self.phase_label
+            .as_deref()
+            .unwrap_or_else(|| self.phase.as_wire())
     }
 
     /// Known anchor first, an unanchored segment after every anchored one, then id.

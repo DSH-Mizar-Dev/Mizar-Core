@@ -326,7 +326,9 @@ impl NarrativeAction {
         Ok(Self {
             id: req_string(obj, "id", "action")?,
             kind: NarrativeActionKind::from_wire(&loose_string(obj, "kind")),
+            kind_label: None,
             status: NarrativeActionStatus::from_wire(&loose_string(obj, "status")),
+            status_label: None,
             present_text: opt_string(obj, "presentText", "action")?.unwrap_or_default(),
             past_text: opt_string(obj, "pastText", "action")?.unwrap_or_default(),
             target: opt_string(obj, "target", "action")?,
@@ -346,8 +348,8 @@ impl NarrativeAction {
     pub fn to_value(&self) -> JsonValue {
         let mut fields = vec![
             ("id", string_value(&self.id)),
-            ("kind", string_value(self.kind.as_wire())),
-            ("status", string_value(self.status.as_wire())),
+            ("kind", string_value(self.wire_kind())),
+            ("status", string_value(self.wire_status())),
             ("presentText", string_value(&self.present_text)),
             ("pastText", string_value(&self.past_text)),
         ];
@@ -406,6 +408,7 @@ impl TurnNarrativeSegment {
             turn: opt_i64(obj, "turn", "segment")?,
             anchor_seq: opt_i64(obj, "anchorSeq", "segment")?,
             phase,
+            phase_label: None,
             focus: opt_string(obj, "focus", "segment")?.unwrap_or_default(),
             summary: opt_string(obj, "summary", "segment")?,
             started_at: opt_i64(obj, "startedAt", "segment")?.unwrap_or(0),
@@ -420,7 +423,7 @@ impl TurnNarrativeSegment {
             ("segmentId", string_value(&self.segment_id)),
             ("turn", opt_int_value(self.turn)),
             ("anchorSeq", opt_int_value(self.anchor_seq)),
-            ("phase", string_value(self.phase.as_wire())),
+            ("phase", string_value(self.wire_phase())),
             ("focus", string_value(&self.focus)),
             ("summary", opt_string_value(&self.summary)),
             ("startedAt", int_value(self.started_at)),
