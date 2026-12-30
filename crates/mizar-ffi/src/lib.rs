@@ -500,6 +500,40 @@ impl CoreHandle {
         self.begin_call("push.unregister".to_string(), String::new())
     }
 
+    /// Queue `session.model.set`. `reasoningEffort` is sent only when `include_effort` is set,
+    /// including when that effort is an empty string.
+    pub fn set_model(
+        &self,
+        session_id: String,
+        provider: String,
+        model: String,
+        effort: String,
+        include_effort: bool,
+    ) -> Result<String, FfiError> {
+        let mut fields = std::collections::BTreeMap::new();
+        if include_effort {
+            fields.insert("reasoningEffort".to_string(), json_string(&effort));
+        }
+        fields.insert("model".to_string(), json_string(&model));
+        fields.insert("provider".to_string(), json_string(&provider));
+        fields.insert("sessionId".to_string(), json_string(&session_id));
+        self.begin_call(
+            "session.model.set".to_string(),
+            JsonValue::Object(fields).to_json(),
+        )
+    }
+
+    /// Queue `session.permission.set`.
+    pub fn set_permission(&self, session_id: String, preset: String) -> Result<String, FfiError> {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("preset".to_string(), json_string(&preset));
+        fields.insert("sessionId".to_string(), json_string(&session_id));
+        self.begin_call(
+            "session.permission.set".to_string(),
+            JsonValue::Object(fields).to_json(),
+        )
+    }
+
     /// Queue `session.cancel` for the running turn.
     pub fn cancel_turn(&self, session_id: String) -> Result<String, FfiError> {
         self.session_call("session.cancel", &session_id)
@@ -1260,6 +1294,33 @@ mod tests {
         let unregister = push_frame(&forgotten).expect("unregister frame");
         assert!(unregister.contains("push.unregister"));
         assert!(!unregister.contains("\"payload\""));
+        let model = core
+            .set_model(
+                "s1".to_string(),
+                "openai".to_string(),
+                "gpt".to_string(),
+                String::new(),
+                false,
+            )
+            .unwrap();
+        let permission = core
+            .set_permission("s1".to_string(), "ask".to_string())
+            .unwrap();
+        let settings = core.poll(8);
+        let settings_frame = |needle: &str| {
+            settings.iter().find_map(|event| match event {
+                ShellEvent::Outbound { text } if text.contains(needle) => Some(text.clone()),
+                _ => None,
+            })
+        };
+        let model_frame = settings_frame(&model).expect("model frame");
+        assert!(model_frame.contains("session.model.set"));
+        assert!(model_frame.contains("\"provider\":\"openai\""));
+        assert!(model_frame.contains("\"model\":\"gpt\""));
+        assert!(!model_frame.contains("reasoningEffort"));
+        let permission_frame = settings_frame(&permission).expect("permission frame");
+        assert!(permission_frame.contains("session.permission.set"));
+        assert!(permission_frame.contains("\"preset\":\"ask\""));
     }
 
     #[test]
