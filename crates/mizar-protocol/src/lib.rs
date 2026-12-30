@@ -13,6 +13,7 @@ mod hash;
 mod identity;
 mod json;
 mod punch;
+mod signal;
 mod state;
 mod state_frame;
 mod stun;
@@ -36,6 +37,10 @@ pub use punch::{
     ack_packet, close_packet, data_packet, handshake_message, header, hello, keepalive, parse_acks,
     parse_close, parse_data, parse_header, parse_hello, DataPacket, Handshake, PacketHeader,
     PacketType, HEADER_LEN as PUNCH_HEADER_LEN, MAGIC as PUNCH_MAGIC, MAX_ACKS, MAX_DATAGRAM_BYTES,
+};
+pub use signal::{
+    decode_signal, encode_signal, sort_by_priority, Candidate, CandidateKind, Signal, SignalError,
+    SignalHello,
 };
 pub use state::{SessionState, StateKind, Tone};
 pub use state_frame::{
