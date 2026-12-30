@@ -11,9 +11,10 @@ mod bridge;
 
 use std::sync::{Arc, Mutex};
 
+use mizar_protocol::{JsonValue, ServerFrame, WelcomeFrame};
 use mizar_runtime::{
     Configuration, ConnectFailure, Connection, CoreEvent, DomainSnapshot, Mailbox,
-    SnapshotDomain as RuntimeDomain,
+    SnapshotDomain as RuntimeDomain, StreamItem,
 };
 
 use crate::bridge::{BridgeOut, BridgeQueue, BridgeSocket};
@@ -64,6 +65,8 @@ pub enum ShellEvent {
     Dial {
         /// `ws://` or `wss://` URL.
         url: String,
+        /// Upgrade headers. A direct dial carries none.
+        headers: Vec<HeaderPair>,
     },
     /// Text the shell must send on the socket it opened.
     Outbound {
@@ -81,6 +84,15 @@ pub enum ShellEvent {
     },
 }
 
+/// One HTTP header on the WebSocket upgrade.
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct HeaderPair {
+    /// Header name.
+    pub name: String,
+    /// Header value.
+    pub value: String,
+}
+
 /// A coarse command from the shell.
 #[derive(uniffi::Enum, Clone, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -91,12 +103,32 @@ pub enum Command {
         /// New revision.
         revision: u64,
     },
-    /// Open a direct session. The shell performs the dial.
+    /// Open a direct or relay session. The shell performs the dial.
+    ///
+    /// An empty `authority` and an empty `base_url` fail without a dial.
+    /// When both are set, the direct authority wins. Empty hello fields are omitted.
+    /// `handshake_timeout_ms` of zero keeps the 20 second default.
     Connect {
-        /// Host authority, `host:port`.
+        /// Host authority, `host:port`. Empty when this is a relay dial.
         authority: String,
+        /// Relay room URL. Empty when this is a direct dial.
+        base_url: String,
         /// Device token inside hello. Not a relay header.
         token: String,
+        /// `appVersion` in hello. Empty omits it.
+        app_version: String,
+        /// `deviceModel` in hello. Empty omits it.
+        device_model: String,
+        /// `engine` in hello. Empty omits it.
+        engine: String,
+        /// `accountId` in hello. Empty omits it.
+        account_id: String,
+        /// `locale` in hello. Empty omits it.
+        locale: String,
+        /// How long the hello may go unanswered, in milliseconds.
+        handshake_timeout_ms: u64,
+        /// Upgrade headers. Direct dials pass an empty list.
+        headers: Vec<HeaderPair>,
     },
     /// Queue text for a session. Empty text is refused.
     Send {
@@ -203,6 +235,20 @@ pub enum CallState {
     },
 }
 
+/// One host event the shell has subscribed to.
+#[derive(uniffi::Enum, Clone, Debug, Eq, PartialEq)]
+pub enum EventPull {
+    /// Nothing new is queued.
+    Pending,
+    /// The subscription is closed.
+    Closed,
+    /// One server frame, as JSON text.
+    Frame {
+        /// JSON the shell can decode as a server frame.
+        json: String,
+    },
+}
+
 /// The object the shell holds.
 #[derive(uniffi::Object)]
 pub struct CoreHandle {
@@ -253,7 +299,29 @@ impl CoreHandle {
                     },
                 );
             }
-            Command::Connect { authority, token } => self.open_link(authority, token),
+            Command::Connect {
+                authority,
+                base_url,
+                token,
+                app_version,
+                device_model,
+                engine,
+                account_id,
+                locale,
+                handshake_timeout_ms,
+                headers,
+            } => self.open_link(OpenRequest {
+                authority: authority.as_str(),
+                base_url: base_url.as_str(),
+                token: token.as_str(),
+                app_version: app_version.as_str(),
+                device_model: device_model.as_str(),
+                engine: engine.as_str(),
+                account_id: account_id.as_str(),
+                locale: locale.as_str(),
+                handshake_timeout_ms: *handshake_timeout_ms,
+                headers,
+            }),
             Command::SocketText { text } => self.deliver_text(text),
             Command::SocketBinary { bytes } => self.deliver_binary(bytes),
             Command::SocketClosed { reason } => self.deliver_close(reason),
@@ -346,6 +414,61 @@ impl CoreHandle {
             None => CallState::Pending,
         }
     }
+
+    /// The welcome frame as JSON, or empty when the link is not ready.
+    pub fn welcome_json(&self) -> String {
+        let slot = lock(&self.link);
+        let Some(link) = slot.as_ref() else {
+            return String::new();
+        };
+        link.connection
+            .welcome()
+            .map(welcome_json)
+            .unwrap_or_default()
+    }
+
+    /// Close the socket and fail calls that are still open.
+    pub fn close_link(&self) {
+        let mut slot = lock(&self.link);
+        let Some(link) = slot.as_mut() else {
+            return;
+        };
+        link.connection.disconnect();
+        self.take_outbound(link);
+        self.observe_phase(link);
+    }
+
+    /// Why the socket closed, or empty when it has not.
+    pub fn close_reason(&self) -> String {
+        lock(&self.link)
+            .as_ref()
+            .and_then(|link| link.connection.close_reason().map(str::to_string))
+            .unwrap_or_default()
+    }
+
+    /// Subscribe to host events. Zero means there is no link.
+    pub fn open_events(&self) -> u64 {
+        let mut slot = lock(&self.link);
+        let Some(link) = slot.as_mut() else {
+            return 0;
+        };
+        link.connection.events()
+    }
+
+    /// The next event for a subscription opened with `open_events`.
+    pub fn take_event(&self, id: u64) -> EventPull {
+        let mut slot = lock(&self.link);
+        let Some(link) = slot.as_mut() else {
+            return EventPull::Closed;
+        };
+        match link.connection.poll_event(id) {
+            StreamItem::Pending => EventPull::Pending,
+            StreamItem::Closed => EventPull::Closed,
+            StreamItem::Frame(frame) => EventPull::Frame {
+                json: frame_json(&frame),
+            },
+        }
+    }
 }
 
 impl Default for CoreHandle {
@@ -355,18 +478,15 @@ impl Default for CoreHandle {
 }
 
 impl CoreHandle {
-    fn open_link(&self, authority: &str, token: &str) {
+    fn open_link(&self, request: OpenRequest<'_>) {
         let now_ms = *lock(&self.now_ms);
         let mut slot = lock(&self.link);
         if slot.is_none() {
             let bridge = Arc::new(Mutex::new(BridgeQueue::default()));
             let queue = Arc::clone(&bridge);
-            let connection =
-                Connection::new(Configuration::new(token).authority(authority), move || {
-                    BridgeSocket {
-                        queue: Arc::clone(&queue),
-                    }
-                });
+            let connection = Connection::new(configuration_from(&request), move || BridgeSocket {
+                queue: Arc::clone(&queue),
+            });
             *slot = Some(Link {
                 connection,
                 bridge,
@@ -422,7 +542,13 @@ impl CoreHandle {
         let mut pending = lock(&self.pending);
         for item in queue.outbound.drain(..) {
             pending.push(match item {
-                BridgeOut::Dial(url) => ShellEvent::Dial { url },
+                BridgeOut::Dial { url, headers } => ShellEvent::Dial {
+                    url,
+                    headers: headers
+                        .into_iter()
+                        .map(|(name, value)| HeaderPair { name, value })
+                        .collect(),
+                },
                 BridgeOut::Text(text) => ShellEvent::Outbound { text },
                 BridgeOut::Close => ShellEvent::Hangup,
             });
@@ -464,6 +590,110 @@ impl CoreHandle {
     pub fn note_platform_request(&self, id: impl Into<String>) {
         lock(&self.mailbox).push_platform_request(id);
     }
+}
+
+struct OpenRequest<'a> {
+    authority: &'a str,
+    base_url: &'a str,
+    token: &'a str,
+    app_version: &'a str,
+    device_model: &'a str,
+    engine: &'a str,
+    account_id: &'a str,
+    locale: &'a str,
+    handshake_timeout_ms: u64,
+    headers: &'a [HeaderPair],
+}
+
+fn configuration_from(request: &OpenRequest<'_>) -> Configuration {
+    let mut configuration = Configuration::new(request.token);
+    if !request.authority.is_empty() {
+        configuration = configuration.authority(request.authority);
+    }
+    if !request.base_url.is_empty() {
+        configuration = configuration.base_url(request.base_url);
+    }
+    if !request.app_version.is_empty() {
+        configuration = configuration.app_version(request.app_version);
+    }
+    if !request.device_model.is_empty() {
+        configuration = configuration.device_model(request.device_model);
+    }
+    if !request.engine.is_empty() {
+        configuration = configuration.engine(request.engine);
+    }
+    if !request.account_id.is_empty() {
+        configuration = configuration.account_id(request.account_id);
+    }
+    if !request.locale.is_empty() {
+        configuration = configuration.locale(request.locale);
+    }
+    if request.handshake_timeout_ms > 0 {
+        let timeout = i64::try_from(request.handshake_timeout_ms).unwrap_or(i64::MAX);
+        configuration = configuration.handshake_timeout_ms(timeout);
+    }
+    for header in request.headers {
+        configuration = configuration.relay_header(&header.name, &header.value);
+    }
+    configuration
+}
+
+fn welcome_json(welcome: &WelcomeFrame) -> String {
+    let mut fields = std::collections::BTreeMap::new();
+    fields.insert("deviceId".to_string(), json_string(&welcome.device_id));
+    fields.insert("home".to_string(), json_string(&welcome.home));
+    fields.insert("hostId".to_string(), json_string(&welcome.host_id));
+    fields.insert("hostName".to_string(), json_string(&welcome.host_name));
+    fields.insert(
+        "protocolVersion".to_string(),
+        JsonValue::Integer(welcome.protocol_version),
+    );
+    fields.insert("type".to_string(), json_string("welcome"));
+    fields.insert("v".to_string(), JsonValue::Integer(1));
+    JsonValue::Object(fields).to_json()
+}
+
+fn frame_json(frame: &ServerFrame) -> String {
+    match frame {
+        ServerFrame::Welcome(welcome) => welcome_json(welcome),
+        ServerFrame::Unknown { payload, .. } => payload.to_json(),
+        ServerFrame::Ok { id, result } => {
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert("id".to_string(), json_string(id));
+            if let Some(result) = result {
+                fields.insert("result".to_string(), result.clone());
+            }
+            fields.insert("type".to_string(), json_string("ok"));
+            fields.insert("v".to_string(), JsonValue::Integer(1));
+            JsonValue::Object(fields).to_json()
+        }
+        ServerFrame::Failure { error, id } => {
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert("code".to_string(), json_string(&error.code));
+            if let Some(id) = id {
+                fields.insert("id".to_string(), json_string(id));
+            }
+            fields.insert("message".to_string(), json_string(&error.message));
+            if error.retryable {
+                fields.insert("retryable".to_string(), JsonValue::Bool(true));
+            }
+            fields.insert("type".to_string(), json_string("error"));
+            fields.insert("v".to_string(), JsonValue::Integer(1));
+            JsonValue::Object(fields).to_json()
+        }
+        ServerFrame::Event { name, data } => {
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert("data".to_string(), data.clone());
+            fields.insert("event".to_string(), json_string(name));
+            fields.insert("type".to_string(), json_string("event"));
+            fields.insert("v".to_string(), JsonValue::Integer(1));
+            JsonValue::Object(fields).to_json()
+        }
+    }
+}
+
+fn json_string(value: &str) -> JsonValue {
+    JsonValue::String(value.to_string())
 }
 
 fn phase_of(connection: &Connection<BridgeSocket>) -> &'static str {
@@ -530,7 +760,17 @@ fn record(command: &Command) -> String {
         Command::PublishSnapshot { domain, revision } => {
             format!("snapshot:{domain:?}:{revision}")
         }
-        Command::Connect { authority, .. } => format!("connect:{authority}"),
+        Command::Connect {
+            authority,
+            base_url,
+            ..
+        } => {
+            if authority.is_empty() {
+                format!("connect:{base_url}")
+            } else {
+                format!("connect:{authority}")
+            }
+        }
         Command::Send { session_id, text } => format!("send:{session_id}:{text}"),
         Command::Approval { id, allow } => format!("approval:{id}:{allow}"),
         Command::Question { id, answer } => format!("question:{id}:{answer}"),
@@ -549,7 +789,24 @@ fn record(command: &Command) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{CallState, Command, CoreHandle, FfiError, ShellEvent, SnapshotDomain};
+    use super::{
+        CallState, Command, CoreHandle, EventPull, FfiError, HeaderPair, ShellEvent, SnapshotDomain,
+    };
+
+    fn direct(authority: &str) -> Command {
+        Command::Connect {
+            authority: authority.to_string(),
+            base_url: String::new(),
+            token: "mz_test".to_string(),
+            app_version: String::new(),
+            device_model: String::new(),
+            engine: String::new(),
+            account_id: String::new(),
+            locale: String::new(),
+            handshake_timeout_ms: 0,
+            headers: Vec::new(),
+        }
+    }
 
     #[test]
     fn a_second_snapshot_collapses_and_an_empty_send_is_refused() {
@@ -603,15 +860,11 @@ mod tests {
     #[test]
     fn connect_queues_the_dial_and_a_welcome_does_not_dial_again() {
         let core = CoreHandle::new();
-        core.dispatch(Command::Connect {
-            authority: "127.0.0.1:19390".to_string(),
-            token: "mz_test".to_string(),
-        })
-        .unwrap();
+        core.dispatch(direct("127.0.0.1:19390")).unwrap();
         let events = core.poll(0);
         assert!(events.iter().any(|event| matches!(
             event,
-            ShellEvent::Dial { url } if url == "ws://127.0.0.1:19390/mizar/v1/ws"
+            ShellEvent::Dial { url, .. } if url == "ws://127.0.0.1:19390/mizar/v1/ws"
         )));
         assert!(events.iter().any(|event| matches!(
             event,
@@ -645,22 +898,14 @@ mod tests {
             }]
         );
 
-        core.dispatch(Command::Connect {
-            authority: "127.0.0.1:19390".to_string(),
-            token: "mz_test".to_string(),
-        })
-        .unwrap();
+        core.dispatch(direct("127.0.0.1:19390")).unwrap();
         assert_eq!(core.poll(66), Vec::<ShellEvent>::new());
     }
 
     #[test]
     fn an_empty_authority_fails_without_a_dial() {
         let core = CoreHandle::new();
-        core.dispatch(Command::Connect {
-            authority: String::new(),
-            token: "mz_test".to_string(),
-        })
-        .unwrap();
+        core.dispatch(direct("")).unwrap();
         let events = core.poll(0);
         assert!(events.iter().any(|event| matches!(
             event,
@@ -674,11 +919,7 @@ mod tests {
     #[test]
     fn a_call_waits_for_the_host_answer() {
         let core = CoreHandle::new();
-        core.dispatch(Command::Connect {
-            authority: "127.0.0.1:19390".to_string(),
-            token: "mz_test".to_string(),
-        })
-        .unwrap();
+        core.dispatch(direct("127.0.0.1:19390")).unwrap();
         let _ = core.poll(0);
         core.dispatch(Command::SocketText {
             text: concat!(
@@ -710,5 +951,75 @@ mod tests {
             core.begin_call("ping".to_string(), "not-json".to_string()),
             Err(FfiError::BadPayload)
         );
+    }
+
+    #[test]
+    fn a_relay_dial_carries_upgrade_headers_and_the_welcome() {
+        let core = CoreHandle::new();
+        core.dispatch(Command::Connect {
+            authority: String::new(),
+            base_url: "https://relay.example/room".to_string(),
+            token: "mz_test".to_string(),
+            app_version: "1.0.4".to_string(),
+            device_model: String::new(),
+            engine: String::new(),
+            account_id: String::new(),
+            locale: String::new(),
+            handshake_timeout_ms: 6_000,
+            headers: vec![HeaderPair {
+                name: "x-mizar-account".to_string(),
+                value: "acct".to_string(),
+            }],
+        })
+        .unwrap();
+        let events = core.poll(0);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ShellEvent::Dial { url, headers }
+                if url == "wss://relay.example/room/mizar/v1/ws"
+                    && headers.iter().any(|header| header.name == "x-mizar-account" && header.value == "acct")
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ShellEvent::Outbound { text } if text.contains("\"appVersion\":\"1.0.4\"")
+        )));
+        assert!(core.welcome_json().is_empty());
+        core.dispatch(Command::SocketText {
+            text: concat!(
+                r#"{"deviceId":"device-1","home":"/home/dsh","hostId":"host-1","#,
+                r#""hostName":"mac","protocolVersion":1,"type":"welcome","v":1}"#
+            )
+            .to_string(),
+        })
+        .unwrap();
+        let welcome = mizar_protocol::parse_json(&core.welcome_json()).unwrap();
+        assert_eq!(
+            welcome.get("hostName").and_then(|value| value.as_str()),
+            Some("mac")
+        );
+        assert_eq!(
+            welcome.get("type").and_then(|value| value.as_str()),
+            Some("welcome")
+        );
+
+        let subscription = core.open_events();
+        core.dispatch(Command::SocketText {
+            text: r#"{"data":{"n":1},"event":"session.changed","type":"event","v":1}"#.to_string(),
+        })
+        .unwrap();
+        match core.take_event(subscription) {
+            EventPull::Frame { json } => {
+                assert!(json.contains("session.changed"));
+                assert!(json.contains("\"n\":1"));
+            }
+            other => panic!("expected a frame, got {other:?}"),
+        }
+
+        core.close_link();
+        assert_eq!(core.close_reason(), "disconnected");
+        let closed = core.poll(90);
+        assert!(closed
+            .iter()
+            .any(|event| matches!(event, ShellEvent::Hangup)));
     }
 }
