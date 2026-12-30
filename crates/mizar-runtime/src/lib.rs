@@ -19,6 +19,7 @@ mod os_socket;
 mod poll_recovery;
 mod port_map;
 mod punch_engine;
+mod punch_frame;
 mod punch_session;
 mod reconnect_plan;
 mod route_policy;
@@ -40,6 +41,7 @@ pub use os_socket::{BoundTcp, BoundUdp, TcpPipe, UdpDatagram};
 pub use poll_recovery::{PollRecovery, FAILURES_BEFORE_RECONNECT, MINIMUM_INTERVAL_MS};
 pub use port_map::{MappingLease, OpenerOut, OpenerSpec, PortOpener};
 pub use punch_engine::{Datagram, Intent, Policy, PunchEngine, PunchEngineError, SocketAddr};
+pub use punch_frame::PunchFrameSocket;
 pub use punch_session::{
     signed_hello, verified_hello, PunchHealth, PunchOpen, PunchRole, PunchSession, SessionClosed,
     VerifiedHello,

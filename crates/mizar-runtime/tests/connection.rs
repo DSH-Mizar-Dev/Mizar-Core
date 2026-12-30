@@ -14,7 +14,7 @@ use mizar_protocol::{
 };
 use mizar_runtime::{
     Backoff, CallOutcome, CallRequest, Configuration, ConnectFailure, Connection, Handshake,
-    Inbound, ScriptedSocket, StreamItem, UpgradeRefused,
+    Inbound, PunchFrameSocket, ScriptedSocket, StreamItem, UpgradeRefused,
 };
 
 fn direct(timeout_ms: i64) -> Configuration {
@@ -733,21 +733,120 @@ fn empty_authority_has_no_address() {
 }
 
 #[test]
-fn p2p_is_not_dialed() {
+fn p2p_url_is_handed_over_and_a_short_endpoint_does_not_decode() {
     let calls = Rc::new(Cell::new(0));
     let calls_in_factory = calls.clone();
+    let socket = SharedSocket::new();
+    socket.fail_connect(ConnectFailure::Mizar(MizarError::new(
+        "P2P_TICKET_INVALID",
+        "the ticket could not be used",
+        false,
+    )));
+    let socket_in_factory = socket.clone();
     let config = Configuration::new("mz_test")
         .authority("127.0.0.1:19390")
         .p2p("https://relay.example.com/r/ROOM", "endpoint-1");
     let mut connection = Connection::new(config, move || {
         calls_in_factory.set(calls_in_factory.get() + 1);
-        SharedSocket::new()
+        socket_in_factory.clone()
     });
     let error = mizar(&connection.connect(0).unwrap_err()).clone();
     assert_eq!(error.code, "P2P_TICKET_INVALID");
-    assert_eq!(error.message, "the direct route is unusable");
+    assert_eq!(error.message, "the ticket could not be used");
     assert!(!error.retryable);
-    assert_eq!(calls.get(), 0);
+    assert_eq!(calls.get(), 1);
+    assert_eq!(socket.sent().len(), 0);
+    let url = socket.dialed().pop().unwrap();
+    assert!(url.starts_with("mizar-net://dial?t="));
+    assert!(mizar_protocol::Ticket::from_dial_url(&url).is_err());
+}
+
+#[test]
+fn p2p_hello_rides_the_punched_session() {
+    let acceptor = mizar_protocol::Identity::derived(&[2], mizar_protocol::Purpose::Host);
+    let (dialer, remote) = open_punch_pair(&acceptor.endpoint_id);
+    let seen = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let seen_in_reply = seen.clone();
+    let socket = PunchFrameSocket::pair(dialer, remote, move |bytes| {
+        seen_in_reply.borrow_mut().push(bytes.to_vec());
+        let is_hello = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| parse_json(text).ok())
+            .and_then(|value| {
+                value
+                    .get("type")
+                    .and_then(|item| item.as_str())
+                    .map(|kind| kind == "hello")
+            })
+            .unwrap_or(false);
+        if is_hello {
+            Some(welcome_frame().into_bytes())
+        } else {
+            None
+        }
+    });
+    let mut prepared = Some(socket);
+    let config = Configuration::new("mz_test").p2p(
+        "https://relay.example.com/r/ROOM",
+        acceptor.endpoint_id.clone(),
+    );
+    let mut connection = Connection::new(config, move || prepared.take().unwrap());
+    let welcome = expect_welcome(connection.connect(0).unwrap());
+    assert_eq!(welcome.host_id, "host-1");
+    let frames = seen.borrow().clone();
+    assert!(frames.iter().any(|frame| {
+        std::str::from_utf8(frame)
+            .ok()
+            .and_then(|text| parse_json(text).ok())
+            .and_then(|value| {
+                value
+                    .get("type")
+                    .and_then(|item| item.as_str())
+                    .map(|kind| kind == "hello")
+            })
+            .unwrap_or(false)
+    }));
+}
+
+fn open_punch_pair(
+    acceptor_id: &str,
+) -> (mizar_runtime::PunchSession, mizar_runtime::PunchSession) {
+    let dialer_id =
+        mizar_protocol::Identity::derived(&[1], mizar_protocol::Purpose::Device).endpoint_id;
+    let secret = |fill: u8| -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for (index, byte) in out.iter_mut().enumerate() {
+            *byte = fill.wrapping_add(index as u8);
+        }
+        out
+    };
+    let dialer_secret = secret(0x40);
+    let acceptor_secret = secret(0x90);
+    let dialer = mizar_runtime::PunchSession::open(mizar_runtime::PunchOpen {
+        role: mizar_runtime::PunchRole::Dialer,
+        connection_id: 7,
+        local_endpoint_id: &dialer_id,
+        remote_endpoint_id: acceptor_id,
+        local_ephemeral_secret: &dialer_secret,
+        remote_ephemeral_public: &mizar_protocol::x25519_public(&acceptor_secret),
+        now_ms: 0,
+        from_own_punch: true,
+        chunk_bytes: 1024,
+        keepalive_ms: 22_000,
+    });
+    let acceptor = mizar_runtime::PunchSession::open(mizar_runtime::PunchOpen {
+        role: mizar_runtime::PunchRole::Acceptor,
+        connection_id: 7,
+        local_endpoint_id: acceptor_id,
+        remote_endpoint_id: &dialer_id,
+        local_ephemeral_secret: &acceptor_secret,
+        remote_ephemeral_public: &mizar_protocol::x25519_public(&dialer_secret),
+        now_ms: 0,
+        from_own_punch: false,
+        chunk_bytes: 1024,
+        keepalive_ms: 22_000,
+    });
+    (dialer, acceptor)
 }
 
 #[test]

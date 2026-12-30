@@ -167,7 +167,7 @@ pub fn open_data(key: &[u8; 32], packet_number: u32, aad: &[u8], sealed: &[u8]) 
     open_packet(key, packet_number, aad, sealed)
 }
 
-fn base64url_encode(data: &[u8]) -> String {
+pub(crate) fn base64url_encode(data: &[u8]) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     let mut index = 0;
@@ -206,7 +206,7 @@ fn base64url_value(byte: u8) -> Option<u8> {
     }
 }
 
-fn base64url_decode(text: &str) -> Result<Vec<u8>, ()> {
+pub(crate) fn base64url_decode(text: &str) -> Result<Vec<u8>, ()> {
     let filtered: Vec<u8> = text
         .bytes()
         .filter(|byte| *byte != b'=')

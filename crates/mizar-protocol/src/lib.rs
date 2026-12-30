@@ -18,6 +18,7 @@ mod signal;
 mod state;
 mod state_frame;
 mod stun;
+mod ticket;
 mod wire;
 
 pub use curve::{x25519, x25519_public};
@@ -57,6 +58,7 @@ pub use stun::{
     binding_request, looks_like_stun, parse_binding_response, transaction_id, MappedAddress,
     HEADER_LEN as STUN_HEADER_LEN, MAGIC_COOKIE,
 };
+pub use ticket::{dial_url_ticket, Ticket, TicketError};
 pub use wire::{
     CLIENT_CAPABILITIES, HTTP_PREFIX, KNOWN_ERROR_CODES, NET_SIGNAL_PATH, PROTOCOL_VERSION,
     WEB_SOCKET_PATH,

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 use mizar_narrative::{NarrativeEvent, NarrativeReducer};
 use mizar_protocol::{
     is_usable_base_url, relay_web_socket_url, web_socket_url, ClientFrame, Hello, JsonValue,
-    MizarError, ServerFrame, SessionState, StateChannel, StateFrame, WelcomeFrame,
+    MizarError, ServerFrame, SessionState, StateChannel, StateFrame, Ticket, WelcomeFrame,
     CLIENT_CAPABILITIES, HEADER_LEN,
 };
 
@@ -23,7 +23,7 @@ const BUFFERED_FRAMES: usize = 512;
 const REQUEST_TIMEOUT_MS: i64 = 60_000;
 const HANDSHAKE_TIMEOUT_MS: i64 = 20_000;
 
-/// What a punched route names. This slice does not dial it.
+/// What a punched route names. The pump hands the socket a `mizar-net://` URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct P2pRoute {
     pub relay_base_url: String,
@@ -312,7 +312,7 @@ enum Phase {
 enum Route<'a> {
     Direct(&'a str),
     Relay(&'a str),
-    P2p,
+    P2p(&'a P2pRoute),
 }
 
 /// The authenticated client, driven by the caller.
@@ -687,13 +687,13 @@ impl<S: ScriptedSocket> Connection<S> {
                 "no address to dial",
                 false,
             )),
-            Some(Route::P2p) => {
-                // Real punch URLs are a later slice. Do not call the socket.
-                Err(MizarError::new(
-                    "P2P_TICKET_INVALID",
-                    "the direct route is unusable",
-                    false,
-                ))
+            Some(Route::P2p(route)) => {
+                let relays = if route.relay_base_url.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![route.relay_base_url.clone()]
+                };
+                Ok(Ticket::issue(route.endpoint_id.clone(), relays, Vec::new()).dial_url())
             }
             Some(Route::Direct(authority)) => web_socket_url(authority, self.configuration.secure)
                 .ok_or_else(|| {
@@ -707,8 +707,8 @@ impl<S: ScriptedSocket> Connection<S> {
 
     fn route(&self) -> Option<Route<'_>> {
         let configuration = &self.configuration;
-        if configuration.p2p.is_some() {
-            return Some(Route::P2p);
+        if let Some(route) = configuration.p2p.as_ref() {
+            return Some(Route::P2p(route));
         }
         if let Some(authority) = configuration.authority.as_deref() {
             if !authority.is_empty() {
