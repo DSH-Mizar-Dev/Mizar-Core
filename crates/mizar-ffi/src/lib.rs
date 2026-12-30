@@ -176,6 +176,31 @@ pub enum FfiError {
     /// `Send` carried no text.
     #[error("the text is empty")]
     EmptyText,
+    /// `begin_call` ran before a welcome, or the socket was gone.
+    #[error("the link is not open")]
+    NotOpen,
+    /// `begin_call` was given payload text that is not JSON.
+    #[error("the payload is not json")]
+    BadPayload,
+}
+
+/// A request the shell asked the pump to send.
+#[derive(uniffi::Enum, Clone, Debug, Eq, PartialEq)]
+pub enum CallState {
+    /// The host has not answered.
+    Pending,
+    /// The host answered. `null` is an empty result.
+    Ready {
+        /// JSON text of the result.
+        json: String,
+    },
+    /// The host rejected the call, or it timed out.
+    Failed {
+        /// Stable code.
+        code: String,
+        /// Sentence the shell may show.
+        message: String,
+    },
 }
 
 /// The object the shell holds.
@@ -270,6 +295,56 @@ impl CoreHandle {
     /// Commands accepted so far, in order. Empty sends are absent.
     pub fn recorded(&self) -> Vec<String> {
         lock(&self.recorded).clone()
+    }
+
+    /// Send one request on the open link. The shell transmits the queued frame.
+    ///
+    /// An empty `payload_json` omits the payload. Any other text must be JSON.
+    pub fn begin_call(&self, method: String, payload_json: String) -> Result<String, FfiError> {
+        let payload = if payload_json.is_empty() {
+            None
+        } else {
+            Some(mizar_protocol::parse_json(&payload_json).map_err(|_| FfiError::BadPayload)?)
+        };
+        let now_ms = *lock(&self.now_ms);
+        let mut slot = lock(&self.link);
+        let Some(link) = slot.as_mut() else {
+            return Err(FfiError::NotOpen);
+        };
+        if link.connection.welcome().is_none() {
+            return Err(FfiError::NotOpen);
+        }
+        let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+        let id = link
+            .connection
+            .begin_request(&method, payload, now)
+            .map_err(|_| FfiError::NotOpen)?;
+        self.take_outbound(link);
+        Ok(id)
+    }
+
+    /// The answer for `id`, once. Pending stays pending.
+    pub fn take_call(&self, id: String) -> CallState {
+        let mut slot = lock(&self.link);
+        let Some(link) = slot.as_mut() else {
+            return CallState::Failed {
+                code: "NOT_OPEN".to_string(),
+                message: "the link is not open".to_string(),
+            };
+        };
+        match link.connection.take_request(&id) {
+            Some(Ok(Some(value))) => CallState::Ready {
+                json: value.to_json(),
+            },
+            Some(Ok(None)) => CallState::Ready {
+                json: "null".to_string(),
+            },
+            Some(Err(error)) => CallState::Failed {
+                code: error.code,
+                message: error.message,
+            },
+            None => CallState::Pending,
+        }
     }
 }
 
@@ -474,7 +549,7 @@ fn record(command: &Command) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, CoreHandle, FfiError, ShellEvent, SnapshotDomain};
+    use super::{CallState, Command, CoreHandle, FfiError, ShellEvent, SnapshotDomain};
 
     #[test]
     fn a_second_snapshot_collapses_and_an_empty_send_is_refused() {
@@ -594,5 +669,46 @@ mod tests {
         assert!(events
             .iter()
             .all(|event| !matches!(event, ShellEvent::Dial { .. })));
+    }
+
+    #[test]
+    fn a_call_waits_for_the_host_answer() {
+        let core = CoreHandle::new();
+        core.dispatch(Command::Connect {
+            authority: "127.0.0.1:19390".to_string(),
+            token: "mz_test".to_string(),
+        })
+        .unwrap();
+        let _ = core.poll(0);
+        core.dispatch(Command::SocketText {
+            text: concat!(
+                r#"{"deviceId":"device-1","home":"/home/dsh","hostId":"host-1","#,
+                r#""hostName":"mac","protocolVersion":1,"type":"welcome","v":1}"#
+            )
+            .to_string(),
+        })
+        .unwrap();
+        let _ = core.poll(33);
+        let id = core.begin_call("ping".to_string(), String::new()).unwrap();
+        let events = core.poll(66);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ShellEvent::Outbound { text } if text.contains(&id) && text.contains("ping")
+        )));
+        assert_eq!(core.take_call(id.clone()), CallState::Pending);
+        core.dispatch(Command::SocketText {
+            text: format!(r#"{{"id":"{id}","type":"ok","v":1}}"#),
+        })
+        .unwrap();
+        assert_eq!(
+            core.take_call(id),
+            CallState::Ready {
+                json: "null".to_string(),
+            }
+        );
+        assert_eq!(
+            core.begin_call("ping".to_string(), "not-json".to_string()),
+            Err(FfiError::BadPayload)
+        );
     }
 }
