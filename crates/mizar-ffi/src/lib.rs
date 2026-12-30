@@ -93,6 +93,33 @@ pub struct HeaderPair {
     pub value: String,
 }
 
+/// Fields for one `session.settings.apply` object.
+///
+/// `expected_revision` is an opaque decimal string. It is not parsed as a number.
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct SettingsApply {
+    /// Client operation id.
+    pub operation_id: String,
+    /// Session id.
+    pub session_id: String,
+    /// Host revision the edit was based on.
+    pub expected_revision: String,
+    /// Provider id. Ignored unless `include_model` is set.
+    pub provider: String,
+    /// Model id. Ignored unless `include_model` is set.
+    pub model: String,
+    /// Reasoning effort. Ignored unless `include_effort` is set.
+    pub effort: String,
+    /// When false, `configuration.model` is null.
+    pub include_model: bool,
+    /// When false, `reasoningEffort` is null.
+    pub include_effort: bool,
+    /// Permission preset. Ignored unless `include_permission` is set.
+    pub permission_preset: String,
+    /// When false, `permissionPreset` is null.
+    pub include_permission: bool,
+}
+
 /// A coarse command from the shell.
 #[derive(uniffi::Enum, Clone, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -532,6 +559,85 @@ impl CoreHandle {
             "session.permission.set".to_string(),
             JsonValue::Object(fields).to_json(),
         )
+    }
+
+    /// The `session.settings.apply` object. A missing model or permission is JSON null.
+    ///
+    /// `expected_revision` stays a string. Hosts use opaque decimals wider than `i64`.
+    /// `reasoning_effort` is null unless `include_effort` is set, and an empty effort
+    /// is still sent when that flag is set.
+    pub fn session_settings_apply_json(&self, fields: SettingsApply) -> String {
+        let SettingsApply {
+            operation_id,
+            session_id,
+            expected_revision,
+            provider,
+            model,
+            effort,
+            include_model,
+            include_effort,
+            permission_preset,
+            include_permission,
+        } = fields;
+        let model_value = if include_model {
+            let mut model_fields = std::collections::BTreeMap::new();
+            model_fields.insert("model".to_string(), json_string(&model));
+            model_fields.insert("provider".to_string(), json_string(&provider));
+            model_fields.insert(
+                "reasoningEffort".to_string(),
+                if include_effort {
+                    json_string(&effort)
+                } else {
+                    JsonValue::Null
+                },
+            );
+            JsonValue::Object(model_fields)
+        } else {
+            JsonValue::Null
+        };
+        let permission = if include_permission {
+            json_string(&permission_preset)
+        } else {
+            JsonValue::Null
+        };
+        let mut configuration = std::collections::BTreeMap::new();
+        configuration.insert("model".to_string(), model_value);
+        configuration.insert("permissionPreset".to_string(), permission);
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert(
+            "configuration".to_string(),
+            JsonValue::Object(configuration),
+        );
+        fields.insert(
+            "expectedRevision".to_string(),
+            json_string(&expected_revision),
+        );
+        fields.insert("operationId".to_string(), json_string(&operation_id));
+        fields.insert("sessionId".to_string(), json_string(&session_id));
+        JsonValue::Object(fields).to_json()
+    }
+
+    /// The `session.operation.status` object.
+    ///
+    /// A session id wins. With no session id, the engine id is used. Both empty
+    /// returns an empty string, which the shell treats as "do not send".
+    pub fn session_operation_status_json(
+        &self,
+        operation_id: String,
+        session_id: String,
+        engine_id: String,
+    ) -> String {
+        if session_id.is_empty() && engine_id.is_empty() {
+            return String::new();
+        }
+        let mut fields = std::collections::BTreeMap::new();
+        if session_id.is_empty() {
+            fields.insert("engineId".to_string(), json_string(&engine_id));
+        } else {
+            fields.insert("sessionId".to_string(), json_string(&session_id));
+        }
+        fields.insert("operationId".to_string(), json_string(&operation_id));
+        JsonValue::Object(fields).to_json()
     }
 
     /// Queue `session.cancel` for the running turn.
@@ -1069,7 +1175,8 @@ fn record(command: &Command) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        CallState, Command, CoreHandle, EventPull, FfiError, HeaderPair, ShellEvent, SnapshotDomain,
+        CallState, Command, CoreHandle, EventPull, FfiError, HeaderPair, SettingsApply, ShellEvent,
+        SnapshotDomain,
     };
 
     fn direct(authority: &str) -> Command {
@@ -1321,6 +1428,47 @@ mod tests {
         let permission_frame = settings_frame(&permission).expect("permission frame");
         assert!(permission_frame.contains("session.permission.set"));
         assert!(permission_frame.contains("\"preset\":\"ask\""));
+        let apply = core.session_settings_apply_json(SettingsApply {
+            operation_id: "operation-1".to_string(),
+            session_id: "session-1".to_string(),
+            expected_revision: "900719925474099312345".to_string(),
+            provider: "provider-a".to_string(),
+            model: "model-a".to_string(),
+            effort: "high".to_string(),
+            include_model: true,
+            include_effort: true,
+            permission_preset: "read-only".to_string(),
+            include_permission: true,
+        });
+        assert!(apply.contains("\"expectedRevision\":\"900719925474099312345\""));
+        assert!(apply.contains("\"operationId\":\"operation-1\""));
+        assert!(apply.contains("\"reasoningEffort\":\"high\""));
+        assert!(apply.contains("\"permissionPreset\":\"read-only\""));
+        let cleared = core.session_settings_apply_json(SettingsApply {
+            operation_id: "operation-1".to_string(),
+            session_id: "session-1".to_string(),
+            expected_revision: "1".to_string(),
+            provider: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            include_model: false,
+            include_effort: false,
+            permission_preset: String::new(),
+            include_permission: false,
+        });
+        assert!(cleared.contains("\"model\":null"));
+        assert!(cleared.contains("\"permissionPreset\":null"));
+        assert_eq!(
+            core.session_operation_status_json(
+                "operation-1".to_string(),
+                String::new(),
+                "codex".to_string()
+            ),
+            r#"{"engineId":"codex","operationId":"operation-1"}"#
+        );
+        assert!(core
+            .session_operation_status_json("operation-1".to_string(), String::new(), String::new())
+            .is_empty());
     }
 
     #[test]
