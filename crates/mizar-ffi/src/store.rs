@@ -96,6 +96,101 @@ pub(crate) fn sent_media_file_name(file_name: &str) -> String {
     mizar_store::sent_media_file_name(file_name)
 }
 
+fn preview_key(host_id: &str, session_id: &str, path: &str) -> mizar_store::PreviewCacheKey {
+    mizar_store::PreviewCacheKey {
+        host_id: host_id.to_string(),
+        session_id: session_id.to_string(),
+        path: path.to_string(),
+    }
+}
+
+/// Where a preview file lives for one key.
+pub(crate) fn preview_file_path(
+    directory: &str,
+    host_id: &str,
+    session_id: &str,
+    path: &str,
+) -> String {
+    let key = preview_key(host_id, session_id, path);
+    mizar_store::preview_file_path(Path::new(directory), &key)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Session folder under the preview cache.
+pub(crate) fn preview_session_directory(
+    directory: &str,
+    host_id: &str,
+    session_id: &str,
+) -> String {
+    let file =
+        mizar_store::preview_file_path(Path::new(directory), &preview_key(host_id, session_id, ""));
+    file.parent()
+        .map(|parent| parent.to_string_lossy().into_owned())
+        .unwrap_or_else(|| directory.to_string())
+}
+
+/// Sidecar metadata JSON, or `null` when absent or unreadable.
+pub(crate) fn preview_load_entry_json(
+    directory: &str,
+    host_id: &str,
+    session_id: &str,
+    path: &str,
+) -> String {
+    let key = preview_key(host_id, session_id, path);
+    match mizar_store::load_preview_entry(Path::new(directory), &key) {
+        Ok(Some(entry)) => entry.to_json().unwrap_or_else(|_| "null".to_string()),
+        _ => "null".to_string(),
+    }
+}
+
+/// Write sidecar metadata JSON.
+pub(crate) fn preview_store_entry_json(
+    directory: &str,
+    host_id: &str,
+    session_id: &str,
+    path: &str,
+    entry_json: &str,
+) -> Result<(), ()> {
+    let key = preview_key(host_id, session_id, path);
+    let entry = mizar_store::PreviewCacheEntry::from_json(entry_json).map_err(|_| ())?;
+    mizar_store::store_preview_entry(Path::new(directory), &key, &entry).map_err(|_| ())
+}
+
+/// `{directory}/{host}/{session}.json`.
+pub(crate) fn stash_path(directory: &str, host_id: &str, session_id: &str) -> String {
+    mizar_store::stash_path(Path::new(directory), host_id, session_id)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// `{directory}/{host}` folder that holds one computer's stash files.
+pub(crate) fn stash_host_directory(directory: &str, host_id: &str) -> String {
+    mizar_store::stash_path(Path::new(directory), host_id, "")
+        .parent()
+        .map(|parent| parent.to_string_lossy().into_owned())
+        .unwrap_or_else(|| directory.to_string())
+}
+
+/// Records JSON for one session; missing or unreadable is `[]`.
+pub(crate) fn stash_load_json(directory: &str, host_id: &str, session_id: &str) -> String {
+    match mizar_store::load_stash(Path::new(directory), host_id, session_id) {
+        Ok(records) => mizar_store::encode_stash(&records).unwrap_or_else(|_| "[]".to_string()),
+        Err(_) => "[]".to_string(),
+    }
+}
+
+/// Validate and atomically write one session's stash records.
+pub(crate) fn stash_store_json(
+    directory: &str,
+    host_id: &str,
+    session_id: &str,
+    records_json: &str,
+) -> Result<(), ()> {
+    let records = mizar_store::decode_stash(records_json).map_err(|_| ())?;
+    mizar_store::store_stash(Path::new(directory), host_id, session_id, &records).map_err(|_| ())
+}
+
 fn lock_index(
     index: &SentMediaIndex,
 ) -> std::sync::MutexGuard<'_, Vec<mizar_store::SentMediaBundle>> {
@@ -274,6 +369,53 @@ mod tests {
         let removed = index.remove_at_json(0).expect("remove");
         assert!(removed.contains("AAAAAAAA"));
         assert_eq!(index.oldest_index(), -1);
+    }
+
+    #[test]
+    fn preview_paths_and_entries_round_trip() {
+        let root = std::env::temp_dir().join(format!(
+            "mizar-ffi-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|time| time.as_nanos())
+                .unwrap_or(0)
+        ));
+        let root_text = root.to_string_lossy().into_owned();
+        let path = preview_file_path(&root_text, "h", "s", "docs/report.md");
+        assert!(path.contains("report.md"));
+        assert_eq!(
+            preview_load_entry_json(&root_text, "h", "s", "docs/report.md"),
+            "null"
+        );
+        let entry =
+            r#"{"byteSize":3,"modifiedAt":1700000000000,"storedAt":800000000,"name":"report.md"}"#;
+        preview_store_entry_json(&root_text, "h", "s", "docs/report.md", entry).expect("store");
+        let loaded = preview_load_entry_json(&root_text, "h", "s", "docs/report.md");
+        assert!(loaded.contains("report.md"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stash_files_round_trip() {
+        let root = std::env::temp_dir().join(format!(
+            "mizar-ffi-stash-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|time| time.as_nanos())
+                .unwrap_or(0)
+        ));
+        let root_text = root.to_string_lossy().into_owned();
+        assert_eq!(stash_load_json(&root_text, "h", "s"), "[]");
+        let path = stash_path(&root_text, "h", "s");
+        assert!(path.ends_with("h/s.json"));
+        assert!(stash_host_directory(&root_text, "h").ends_with("h"));
+        let records = r#"[{"hostId":"h","sessionId":"s","turn":1,"epoch":2,"replay":{"state":1,"interval":2},"bundleId":"b","createdAt":3,"storedAt":800000000}]"#;
+        stash_store_json(&root_text, "h", "s", records).expect("store");
+        let loaded = stash_load_json(&root_text, "h", "s");
+        assert!(loaded.contains("bundleId"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -1399,6 +1399,83 @@ impl CoreHandle {
     pub fn sent_media_file_name(&self, file_name: String) -> String {
         store::sent_media_file_name(&file_name)
     }
+
+    /// Where a preview file lives for one key.
+    pub fn preview_file_path(
+        &self,
+        directory: String,
+        host_id: String,
+        session_id: String,
+        path: String,
+    ) -> String {
+        store::preview_file_path(&directory, &host_id, &session_id, &path)
+    }
+
+    /// Session folder under the preview cache.
+    pub fn preview_session_directory(
+        &self,
+        directory: String,
+        host_id: String,
+        session_id: String,
+    ) -> String {
+        store::preview_session_directory(&directory, &host_id, &session_id)
+    }
+
+    /// Preview sidecar metadata JSON, or `null`.
+    pub fn preview_load_entry_json(
+        &self,
+        directory: String,
+        host_id: String,
+        session_id: String,
+        path: String,
+    ) -> String {
+        store::preview_load_entry_json(&directory, &host_id, &session_id, &path)
+    }
+
+    /// Write preview sidecar metadata JSON.
+    pub fn preview_store_entry_json(
+        &self,
+        directory: String,
+        host_id: String,
+        session_id: String,
+        path: String,
+        entry_json: String,
+    ) -> Result<(), FfiError> {
+        store::preview_store_entry_json(&directory, &host_id, &session_id, &path, &entry_json)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// `{directory}/{host}/{session}.json`.
+    pub fn stash_path(&self, directory: String, host_id: String, session_id: String) -> String {
+        store::stash_path(&directory, &host_id, &session_id)
+    }
+
+    /// `{directory}/{host}` folder for one computer's stash files.
+    pub fn stash_host_directory(&self, directory: String, host_id: String) -> String {
+        store::stash_host_directory(&directory, &host_id)
+    }
+
+    /// Stash records JSON for one session, or `[]`.
+    pub fn stash_load_json(
+        &self,
+        directory: String,
+        host_id: String,
+        session_id: String,
+    ) -> String {
+        store::stash_load_json(&directory, &host_id, &session_id)
+    }
+
+    /// Validate and atomically write one session's stash records.
+    pub fn stash_store_json(
+        &self,
+        directory: String,
+        host_id: String,
+        session_id: String,
+        records_json: String,
+    ) -> Result<(), FfiError> {
+        store::stash_store_json(&directory, &host_id, &session_id, &records_json)
+            .map_err(|_| FfiError::BadPayload)
+    }
 }
 
 impl Default for CoreHandle {
