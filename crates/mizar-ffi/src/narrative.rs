@@ -7,8 +7,9 @@
 use std::collections::BTreeMap;
 
 use mizar_narrative::{
-    parse_json, ConversationTurn, NarrativeEvent, NarrativeFlow, NarrativeReducer, NarrativeState,
-    TurnNarrativeSegment,
+    parse_json, AssistantContentEntry, ConversationTurn, NarrativeAction, NarrativeEvent,
+    NarrativeFlow, NarrativeReducer, NarrativeState, NarrativeTurnLayoutItem, NarrativeTurnRole,
+    TurnLayoutInput, TurnNarrativeSegment,
 };
 use mizar_protocol::JsonValue;
 
@@ -159,6 +160,266 @@ fn event_from_json(text: &str) -> Option<NarrativeEvent> {
             .map(NarrativeEvent::Snapshot),
         _ => None,
     }
+}
+
+fn require_object(value: &JsonValue) -> Result<&BTreeMap<String, JsonValue>, ()> {
+    match value {
+        JsonValue::Object(object) => Ok(object),
+        _ => Err(()),
+    }
+}
+
+fn require_string(object: &BTreeMap<String, JsonValue>, key: &'static str) -> Result<String, ()> {
+    match object.get(key) {
+        Some(JsonValue::String(text)) => Ok(text.clone()),
+        _ => Err(()),
+    }
+}
+
+fn optional_string(object: &BTreeMap<String, JsonValue>, key: &str) -> Option<String> {
+    match object.get(key) {
+        Some(JsonValue::String(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+fn optional_i64(object: &BTreeMap<String, JsonValue>, key: &str) -> Option<i64> {
+    match object.get(key) {
+        Some(JsonValue::Integer(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn array_of<T>(text: &str, decode: impl Fn(&JsonValue) -> Result<T, ()>) -> Result<Vec<T>, ()> {
+    let root = parse_json(text).map_err(|_| ())?;
+    match root {
+        JsonValue::Array(items) => items.iter().map(decode).collect(),
+        _ => Err(()),
+    }
+}
+
+fn decode_action(value: &JsonValue) -> Result<NarrativeAction, ()> {
+    NarrativeAction::from_value(value).map_err(|_| ())
+}
+
+fn actions_json(actions: Vec<NarrativeAction>) -> String {
+    JsonValue::Array(actions.iter().map(NarrativeAction::to_value).collect()).to_json()
+}
+
+pub(crate) fn partition(items_json: &str) -> Result<String, ()> {
+    let items = array_of(items_json, decode_action)?;
+    let flow = NarrativeFlow::partition(items);
+    let mut object = BTreeMap::new();
+    object.insert(
+        "completedFlow".to_string(),
+        JsonValue::Array(
+            flow.completed_flow
+                .iter()
+                .map(NarrativeAction::to_value)
+                .collect(),
+        ),
+    );
+    object.insert(
+        "activeCluster".to_string(),
+        JsonValue::Array(
+            flow.active_cluster
+                .iter()
+                .map(NarrativeAction::to_value)
+                .collect(),
+        ),
+    );
+    Ok(JsonValue::Object(object).to_json())
+}
+
+pub(crate) fn coalesce(items_json: &str) -> Result<String, ()> {
+    let items = array_of(items_json, decode_action)?;
+    Ok(actions_json(NarrativeFlow::coalesce(items)))
+}
+
+pub(crate) fn present(items_json: &str) -> Result<String, ()> {
+    let items = array_of(items_json, decode_action)?;
+    let flow = NarrativeFlow::present(items);
+    let mut object = BTreeMap::new();
+    object.insert(
+        "completedFlow".to_string(),
+        JsonValue::Array(
+            flow.completed_flow
+                .iter()
+                .map(NarrativeAction::to_value)
+                .collect(),
+        ),
+    );
+    object.insert(
+        "activeCluster".to_string(),
+        JsonValue::Array(
+            flow.active_cluster
+                .iter()
+                .map(NarrativeAction::to_value)
+                .collect(),
+        ),
+    );
+    Ok(JsonValue::Object(object).to_json())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_turn(
+    items_json: &str,
+    segments_json: &str,
+    turn_number: Option<i64>,
+    order_seq: Option<i64>,
+    next_anchor_seq: Option<i64>,
+    claims_unanchored_tail: bool,
+    turn_started_at_ms: Option<i64>,
+    is_notice_only: bool,
+) -> Result<String, ()> {
+    let items = array_of(items_json, |value| {
+        let object = require_object(value)?;
+        let role = match require_string(object, "role")?.as_str() {
+            "user" => NarrativeTurnRole::User,
+            "assistant" => NarrativeTurnRole::Assistant,
+            _ => NarrativeTurnRole::Other,
+        };
+        Ok(NarrativeTurnLayoutItem {
+            id: require_string(object, "id")?,
+            seq: optional_i64(object, "seq"),
+            role,
+        })
+    })?;
+    let segments = array_of(segments_json, |value| {
+        TurnNarrativeSegment::from_value(value).map_err(|_| ())
+    })?;
+    let input = TurnLayoutInput {
+        turn_number,
+        order_seq,
+        items: &items,
+        segments: &segments,
+        next_anchor_seq,
+        claims_unanchored_tail,
+        turn_started_at_ms,
+        is_notice_only,
+    };
+    let layout = NarrativeFlow::layout_turn(&input);
+    let rows = layout
+        .rows
+        .iter()
+        .map(|row| {
+            let mut object = BTreeMap::new();
+            match row {
+                mizar_narrative::NarrativeTurnRow::Item { id } => {
+                    object.insert("kind".to_string(), JsonValue::String("item".into()));
+                    object.insert("id".to_string(), JsonValue::String(id.clone()));
+                }
+                mizar_narrative::NarrativeTurnRow::Narrative { id, segment_ids } => {
+                    object.insert("kind".to_string(), JsonValue::String("narrative".into()));
+                    object.insert("id".to_string(), JsonValue::String(id.clone()));
+                    object.insert(
+                        "segmentIds".to_string(),
+                        JsonValue::Array(
+                            segment_ids
+                                .iter()
+                                .map(|id| JsonValue::String(id.clone()))
+                                .collect(),
+                        ),
+                    );
+                }
+            }
+            JsonValue::Object(object)
+        })
+        .collect();
+    let owned = layout
+        .owned_segment_ids
+        .iter()
+        .map(|id| JsonValue::String(id.clone()))
+        .collect();
+    let mut object = BTreeMap::new();
+    object.insert("rows".to_string(), JsonValue::Array(rows));
+    object.insert("ownedSegmentIds".to_string(), JsonValue::Array(owned));
+    Ok(JsonValue::Object(object).to_json())
+}
+
+pub(crate) fn assistant_visibility(
+    entries_json: &str,
+    defended_ids_json: &str,
+) -> Result<String, ()> {
+    let entries = array_of(entries_json, |value| {
+        let object = require_object(value)?;
+        match require_string(object, "kind")?.as_str() {
+            "user" => Ok(AssistantContentEntry::User),
+            "message" => Ok(AssistantContentEntry::Message {
+                id: require_string(object, "id")?,
+                seq: optional_i64(object, "seq"),
+                text: require_string(object, "text")?,
+            }),
+            "segment" => {
+                let segment_value = object.get("segment").ok_or(())?;
+                let segment = TurnNarrativeSegment::from_value(segment_value).map_err(|_| ())?;
+                let answer_text = optional_string(object, "answerText");
+                Ok(AssistantContentEntry::Segment {
+                    segment,
+                    answer_text,
+                })
+            }
+            _ => Err(()),
+        }
+    })?;
+    let defended: Vec<String> = array_of(defended_ids_json, |value| match value {
+        JsonValue::String(id) => Ok(id.clone()),
+        _ => Err(()),
+    })?;
+    let borrowed: Vec<&str> = defended.iter().map(String::as_str).collect();
+    let visibility = NarrativeFlow::assistant_content_visibility(&entries, &borrowed);
+    let mut object = BTreeMap::new();
+    object.insert(
+        "hiddenMessageIds".to_string(),
+        JsonValue::Array(
+            visibility
+                .hidden_message_ids
+                .iter()
+                .map(|id| JsonValue::String(id.clone()))
+                .collect(),
+        ),
+    );
+    object.insert(
+        "hiddenAnswerSegmentIds".to_string(),
+        JsonValue::Array(
+            visibility
+                .hidden_answer_segment_ids
+                .iter()
+                .map(|id| JsonValue::String(id.clone()))
+                .collect(),
+        ),
+    );
+    Ok(JsonValue::Object(object).to_json())
+}
+
+pub(crate) fn segments_json(
+    anchor_seq: Option<i64>,
+    next_anchor_seq: Option<i64>,
+    all_json: &str,
+) -> Result<String, ()> {
+    let all = array_of(all_json, |value| {
+        TurnNarrativeSegment::from_value(value).map_err(|_| ())
+    })?;
+    let matched = NarrativeFlow::segments(anchor_seq, next_anchor_seq, &all);
+    Ok(JsonValue::Array(matched.iter().map(TurnNarrativeSegment::to_value).collect()).to_json())
+}
+
+pub(crate) fn claims_unanchored(
+    segment_json: &str,
+    turn_number: Option<i64>,
+    turn_started_at_ms: Option<i64>,
+) -> Result<bool, ()> {
+    let root = parse_json(segment_json).map_err(|_| ())?;
+    let segment = TurnNarrativeSegment::from_value(&root).map_err(|_| ())?;
+    Ok(NarrativeFlow::claims_unanchored(
+        &segment,
+        turn_number,
+        turn_started_at_ms,
+    ))
+}
+
+pub(crate) fn is_truncated_prefix(narrative_text: &str, history_text: &str) -> bool {
+    NarrativeFlow::is_truncated_prefix(narrative_text, history_text)
 }
 
 #[cfg(test)]

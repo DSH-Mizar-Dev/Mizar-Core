@@ -1194,6 +1194,88 @@ impl CoreHandle {
             .map_err(|_| FfiError::BadPayload)
     }
 
+    /// Partition a process list into settled rows and the active cluster.
+    pub fn narrative_partition_json(&self, items_json: String) -> Result<String, FfiError> {
+        narrative::partition(&items_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Fold repeated trivial work on one target into groups.
+    pub fn narrative_coalesce_json(&self, items_json: String) -> Result<String, FfiError> {
+        narrative::coalesce(&items_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Group, then partition.
+    pub fn narrative_present_json(&self, items_json: String) -> Result<String, FfiError> {
+        narrative::present(&items_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Place each process row under the user bubble it belongs to.
+    #[allow(clippy::too_many_arguments)]
+    pub fn narrative_layout_turn_json(
+        &self,
+        items_json: String,
+        segments_json: String,
+        turn_number: Option<i64>,
+        order_seq: Option<i64>,
+        next_anchor_seq: Option<i64>,
+        claims_unanchored_tail: bool,
+        turn_started_at_ms: Option<i64>,
+        is_notice_only: bool,
+    ) -> Result<String, FfiError> {
+        narrative::layout_turn(
+            &items_json,
+            &segments_json,
+            turn_number,
+            order_seq,
+            next_anchor_seq,
+            claims_unanchored_tail,
+            turn_started_at_ms,
+            is_notice_only,
+        )
+        .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Exact per-entry suppression decisions for a turn's assistant content.
+    pub fn narrative_assistant_visibility_json(
+        &self,
+        entries_json: String,
+        defended_ids_json: String,
+    ) -> Result<String, FfiError> {
+        narrative::assistant_visibility(&entries_json, &defended_ids_json)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Segments between this prompt and the next one.
+    pub fn narrative_segments_json(
+        &self,
+        anchor_seq: Option<i64>,
+        next_anchor_seq: Option<i64>,
+        all_json: String,
+    ) -> Result<String, FfiError> {
+        narrative::segments_json(anchor_seq, next_anchor_seq, &all_json)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Whether an unanchored segment belongs to the tail turn.
+    pub fn narrative_claims_unanchored(
+        &self,
+        segment_json: String,
+        turn_number: Option<i64>,
+        turn_started_at_ms: Option<i64>,
+    ) -> Result<bool, FfiError> {
+        narrative::claims_unanchored(&segment_json, turn_number, turn_started_at_ms)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Whether `narrative_text` is a truncated mid-stream prefix of `history_text`.
+    pub fn narrative_is_truncated_prefix(
+        &self,
+        narrative_text: String,
+        history_text: String,
+    ) -> bool {
+        narrative::is_truncated_prefix(&narrative_text, &history_text)
+    }
+
     /// `MizarSentMedia/index.json` contents, or `[]` when missing or unreadable.
     pub fn sent_media_load_index_json(&self, root: String) -> String {
         store::sent_media_load_index_json(&root)
