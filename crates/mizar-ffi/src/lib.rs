@@ -11,12 +11,14 @@ mod bridge;
 mod files;
 mod narrative;
 mod poll;
+mod preview;
 mod route;
 mod store;
 mod text;
 
 pub use narrative::NarrativeTurnRef;
 pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
+pub use preview::PreviewHistoryCore;
 pub use route::RouteEndpoint;
 pub use store::SentMediaIndex;
 
