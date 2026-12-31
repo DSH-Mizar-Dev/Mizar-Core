@@ -117,6 +117,71 @@ pub(crate) fn reconnect_is_direct(endpoint: &RouteEndpoint) -> bool {
     ReconnectPlan::is_direct(&endpoint.to_endpoint())
 }
 
+/// Normalize what an operator typed into a bare https relay origin.
+pub(crate) fn normalize_origin(origin: &str) -> Option<String> {
+    let trimmed = origin.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let (scheme, rest) = with_scheme.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    if rest.contains('?') || rest.contains('#') {
+        return None;
+    }
+    let (authority, path) = match rest.find('/') {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, ""),
+    };
+    if !path.is_empty() && path != "/" {
+        return None;
+    }
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let end = after_bracket.find(']')?;
+        let host = &after_bracket[..end];
+        if host.is_empty() {
+            return None;
+        }
+        let remainder = &after_bracket[end + 1..];
+        let port = if remainder.is_empty() {
+            None
+        } else {
+            let port = remainder.strip_prefix(':')?;
+            if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            Some(port)
+        };
+        (format!("[{}]", host.to_lowercase()), port)
+    } else {
+        let mut parts = authority.split(':');
+        let host = parts.next().unwrap_or("");
+        let port = parts.next();
+        if parts.next().is_some() || host.is_empty() {
+            return None;
+        }
+        if let Some(port) = port {
+            if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+        }
+        (host.to_lowercase(), port)
+    };
+    match port {
+        Some(port) => Some(format!("https://{host}:{port}")),
+        None => Some(format!("https://{host}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +195,40 @@ mod tests {
     fn relay() -> RouteEndpoint {
         RouteEndpoint::Relay {
             base_url: "https://relay.example.com/r/ROOM".into(),
+        }
+    }
+
+    #[test]
+    fn normalizes_and_rejects_relay_origins() {
+        assert_eq!(
+            normalize_origin("relay.example.com"),
+            Some("https://relay.example.com".into())
+        );
+        assert_eq!(
+            normalize_origin("  relay.example.com:8443  "),
+            Some("https://relay.example.com:8443".into())
+        );
+        assert_eq!(
+            normalize_origin("HTTPS://Relay.Example.COM/"),
+            Some("https://relay.example.com".into())
+        );
+        assert_eq!(
+            normalize_origin("https://[fd7a:115c:a1e0::1]:8443/"),
+            Some("https://[fd7a:115c:a1e0::1]:8443".into())
+        );
+        for bad in [
+            "",
+            "   ",
+            "http://relay.example.com",
+            "https://",
+            "https://relay.example.com/setup",
+            "relay.example.com/path",
+            "https://relay.example.com?pin=1",
+            "https://relay.example.com#fragment",
+            "https://user:pass@relay.example.com",
+            "https://relay example.com",
+        ] {
+            assert_eq!(normalize_origin(bad), None, "input: {bad}");
         }
     }
 

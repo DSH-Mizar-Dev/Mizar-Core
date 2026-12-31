@@ -1694,6 +1694,11 @@ impl CoreHandle {
             seconds_since_last_pull,
         )
     }
+
+    /// Normalize a self-hosted relay origin into a bare https origin.
+    pub fn server_normalize_origin(&self, origin: String) -> Option<String> {
+        route::normalize_origin(&origin)
+    }
 }
 
 /// File name and directory split for a git path.
