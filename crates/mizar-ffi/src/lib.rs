@@ -8,6 +8,7 @@
 //! not part of the exported command list.
 
 mod bridge;
+mod client_rules;
 mod directory;
 mod directory_core;
 mod files;
@@ -27,6 +28,10 @@ mod store;
 mod text;
 mod tier;
 
+pub use client_rules::{
+    AccountDevicePayloadInfo, AccountErrorInfo, AttachmentKindInfo, AttachmentRefInfo,
+    MizarErrorInfo, PairingRouteInfo, UploadCallInfo, UploadCore, UploadStepInfo,
+};
 pub use directory_core::{
     CatalogRequestInfo, DirectoryDecisionInfo, DirectorySnapshotInfo, SessionDirectoryCore,
 };
@@ -1015,6 +1020,344 @@ impl CoreHandle {
     /// The relay ACK JSON body for bundle ids.
     pub fn stash_ack_body_json(&self, bundle_ids: Vec<String>) -> String {
         stash::ack_body(&bundle_ids)
+    }
+
+    /// Whether a relay origin may receive the account session token.
+    pub fn account_is_host(&self, base_url: String, developer_relay: Option<String>) -> bool {
+        client_rules::account_is_host(&base_url, developer_relay.as_deref())
+    }
+
+    /// Account request base URL after the trusted developer-relay override.
+    pub fn account_request_base_url(
+        &self,
+        base_url: String,
+        path: String,
+        developer_relay: Option<String>,
+    ) -> String {
+        client_rules::account_request_base_url(&base_url, &path, developer_relay.as_deref())
+    }
+
+    /// Full account request URL (base override plus route path).
+    pub fn account_request_url(
+        &self,
+        base_url: String,
+        path: String,
+        developer_relay: Option<String>,
+    ) -> String {
+        client_rules::account_request_url(&base_url, &path, developer_relay.as_deref())
+    }
+
+    /// Join a route path below a base URL without a double slash.
+    pub fn account_join_path(&self, base: String, path: String) -> String {
+        client_rules::account_join_path(&base, &path)
+    }
+
+    /// Parse and clean a developer relay base URL.
+    pub fn account_developer_relay_normalized(&self, raw: Option<String>) -> Option<String> {
+        client_rules::account_developer_relay_normalized(raw.as_deref())
+    }
+
+    /// Classify an account HTTP refusal from status and JSON body.
+    pub fn account_error_info(&self, status: i64, body: String) -> AccountErrorInfo {
+        client_rules::account_error_info(status, &body)
+    }
+
+    /// Whether an HTTP status carries a usable account answer.
+    pub fn account_status_is_success(&self, status: i64) -> bool {
+        client_rules::account_status_is_success(status)
+    }
+
+    /// Wrap a transport failure as a network account error.
+    pub fn account_transport_error(&self, message: String, cancelled: bool) -> AccountErrorInfo {
+        client_rules::account_transport_error(&message, cancelled)
+    }
+
+    /// The fixed cancellation transport error.
+    pub fn account_cancelled_transport_error(&self) -> AccountErrorInfo {
+        client_rules::account_cancelled_transport_error()
+    }
+
+    /// Whether an account error clears the stored session.
+    pub fn account_requires_reauthentication(&self, code: String, status: i64) -> bool {
+        client_rules::account_requires_reauthentication(&code, status)
+    }
+
+    /// Device payload object as JSON.
+    pub fn account_device_payload_json(&self, device: AccountDevicePayloadInfo) -> String {
+        client_rules::account_device_payload_json(&device)
+    }
+
+    /// `register/start` or `register` body JSON. A null code is omitted.
+    pub fn account_register_body_json(
+        &self,
+        username: String,
+        email: String,
+        password: String,
+        code: Option<String>,
+        device: AccountDevicePayloadInfo,
+    ) -> String {
+        client_rules::account_register_body_json(
+            &username,
+            &email,
+            &password,
+            code.as_deref(),
+            &device,
+        )
+    }
+
+    /// `{email}` body JSON.
+    pub fn account_email_body_json(&self, email: String) -> String {
+        client_rules::account_email_body_json(&email)
+    }
+
+    /// `password/reset/complete` body JSON.
+    pub fn account_reset_complete_body_json(
+        &self,
+        email: String,
+        code: String,
+        password: String,
+        device: AccountDevicePayloadInfo,
+    ) -> String {
+        client_rules::account_reset_complete_body_json(&email, &code, &password, &device)
+    }
+
+    /// `login` body JSON.
+    pub fn account_login_body_json(
+        &self,
+        identifier: String,
+        password: String,
+        device: AccountDevicePayloadInfo,
+    ) -> String {
+        client_rules::account_login_body_json(&identifier, &password, &device)
+    }
+
+    /// `apple` body JSON. A null full name is omitted.
+    pub fn account_apple_body_json(
+        &self,
+        identity_token: String,
+        nonce: String,
+        device: AccountDevicePayloadInfo,
+        full_name: Option<String>,
+    ) -> String {
+        client_rules::account_apple_body_json(
+            &identity_token,
+            &nonce,
+            &device,
+            full_name.as_deref(),
+        )
+    }
+
+    /// `connect` body JSON. A null engine is omitted.
+    pub fn account_connect_body_json(&self, device_id: String, engine: Option<String>) -> String {
+        client_rules::account_connect_body_json(&device_id, engine.as_deref())
+    }
+
+    /// `bootstrap-read` body JSON.
+    pub fn account_bootstrap_read_body_json(&self, device_id: String, engine: String) -> String {
+        client_rules::account_bootstrap_read_body_json(&device_id, &engine)
+    }
+
+    /// `invite/redeem` body JSON.
+    pub fn account_redeem_body_json(&self, code: String) -> String {
+        client_rules::account_redeem_body_json(&code)
+    }
+
+    /// `delete` confirmation guard body JSON.
+    pub fn account_delete_body_json(&self) -> String {
+        client_rules::account_delete_body_json()
+    }
+
+    /// `appstore/transaction` body JSON.
+    pub fn account_app_store_transaction_body_json(&self, signed_transaction: String) -> String {
+        client_rules::account_app_store_transaction_body_json(&signed_transaction)
+    }
+
+    /// `appstore/sync` body JSON.
+    pub fn account_app_store_sync_body_json(&self, signed_transactions: Vec<String>) -> String {
+        client_rules::account_app_store_sync_body_json(&signed_transactions)
+    }
+
+    /// Local `appstore/sync` count validation (1...100).
+    pub fn account_app_store_sync_validation(
+        &self,
+        transaction_count: u32,
+    ) -> Option<AccountErrorInfo> {
+        client_rules::account_app_store_sync_validation(transaction_count)
+    }
+
+    /// `surveys/submit` body JSON from an answers JSON array.
+    pub fn account_survey_submit_body_json(
+        &self,
+        survey_id: String,
+        answers_json: String,
+    ) -> Result<String, FfiError> {
+        client_rules::account_survey_submit_body_json(&survey_id, &answers_json)
+    }
+
+    /// Reject a `bootstrap-read` answer that is not a short-lived read-only credential.
+    pub fn account_bootstrap_read_validation(
+        &self,
+        answer_json: String,
+    ) -> Option<AccountErrorInfo> {
+        client_rules::account_bootstrap_read_validation(&answer_json)
+    }
+
+    /// Reject an incomplete `desktops` directory answer.
+    pub fn account_desktop_directory_validation(
+        &self,
+        result_json: String,
+    ) -> Option<AccountErrorInfo> {
+        client_rules::account_desktop_directory_validation(&result_json)
+    }
+
+    /// Reject a device removal answer that does not confirm `{ok:true}`.
+    pub fn account_device_removal_validation(
+        &self,
+        result_json: String,
+    ) -> Option<AccountErrorInfo> {
+        client_rules::account_device_removal_validation(&result_json)
+    }
+
+    /// Account plan wire value, defaulting unknown values to `free`.
+    pub fn account_plan_wire(&self, raw: Option<String>) -> String {
+        client_rules::account_plan_wire(raw.as_deref())
+    }
+
+    /// Avatar kind wire value, defaulting unknown values to `generated`.
+    pub fn account_avatar_kind_wire(&self, raw: Option<String>) -> String {
+        client_rules::account_avatar_kind_wire(raw.as_deref())
+    }
+
+    /// Generated-avatar initials with username fallback.
+    pub fn account_display_initials(&self, avatar_initials: String, username: String) -> String {
+        client_rules::account_display_initials(&avatar_initials, &username)
+    }
+
+    /// Whether a device-ledger row is a phone or tablet.
+    pub fn account_device_is_mobile(&self, platform: String) -> bool {
+        client_rules::account_device_is_mobile(&platform)
+    }
+
+    /// Whether a desktop row reports a mobile platform.
+    pub fn account_desktop_is_mobile(&self, platform: String) -> bool {
+        client_rules::account_desktop_is_mobile(&platform)
+    }
+
+    /// Whether a desktop row belongs in the desktop roster.
+    pub fn account_desktop_is_member(&self, platform: String, device_kind: Option<String>) -> bool {
+        client_rules::account_desktop_is_member(&platform, device_kind.as_deref())
+    }
+
+    /// Whether a notice code is `DEVICE_LIMIT`.
+    pub fn account_notice_is_device_limit(&self, code: String) -> bool {
+        client_rules::account_notice_is_device_limit(&code)
+    }
+
+    /// Whether paid sources include `appstore`.
+    pub fn account_paid_via_app_store(&self, paid_sources: Vec<String>) -> bool {
+        client_rules::account_paid_via_app_store(&paid_sources)
+    }
+
+    /// Whether paid sources include `invite` or `admin`.
+    pub fn account_paid_via_invite(&self, paid_sources: Vec<String>) -> bool {
+        client_rules::account_paid_via_invite(&paid_sources)
+    }
+
+    /// Whether an id is a canonical UUID string.
+    pub fn account_uuid_valid(&self, id: String) -> bool {
+        client_rules::account_uuid_valid(&id)
+    }
+
+    /// Ordered pairing routes for a decoded target.
+    pub fn pairing_routes(
+        &self,
+        authority: Option<String>,
+        base_url: Option<String>,
+    ) -> Vec<PairingRouteInfo> {
+        client_rules::pairing_routes(authority.as_deref(), base_url.as_deref())
+    }
+
+    /// Route timeout in seconds (direct 6, relay 20).
+    pub fn pairing_route_timeout_seconds(&self, route: PairingRouteInfo) -> i64 {
+        client_rules::pairing_route_timeout_seconds(&route)
+    }
+
+    /// Whether a pairing route goes through the relay.
+    pub fn pairing_route_is_relay(&self, route: PairingRouteInfo) -> bool {
+        client_rules::pairing_route_is_relay(&route)
+    }
+
+    /// Address named by a pairing route.
+    pub fn pairing_route_address(&self, route: PairingRouteInfo) -> String {
+        client_rules::pairing_route_address(&route)
+    }
+
+    /// Log description of a pairing route.
+    pub fn pairing_route_description(&self, route: PairingRouteInfo) -> String {
+        client_rules::pairing_route_description(&route)
+    }
+
+    /// HTTP URL for one pairing step over a route.
+    pub fn pairing_route_url(&self, route: PairingRouteInfo, path: String) -> Option<String> {
+        client_rules::pairing_route_url(&route, &path)
+    }
+
+    /// `/mizar/v1/pair` URL over a route.
+    pub fn pairing_route_pair_url(&self, route: PairingRouteInfo) -> Option<String> {
+        client_rules::pairing_route_pair_url(&route)
+    }
+
+    /// `BAD_AUTHORITY` error for an undialable pairing route.
+    pub fn pairing_route_bad_authority_error(&self, route: PairingRouteInfo) -> MizarErrorInfo {
+        client_rules::pairing_route_bad_authority_error(&route)
+    }
+
+    /// Single-route selection for the direct pairing entry point.
+    pub fn pairing_single_route(
+        &self,
+        authority: Option<String>,
+        base_url: Option<String>,
+    ) -> Option<PairingRouteInfo> {
+        client_rules::pairing_single_route(authority.as_deref(), base_url.as_deref())
+    }
+
+    /// `BAD_AUTHORITY` error for the single-route selector.
+    pub fn pairing_single_route_error(
+        &self,
+        authority: Option<String>,
+        base_url: Option<String>,
+    ) -> MizarErrorInfo {
+        client_rules::pairing_single_route_error(authority.as_deref(), base_url.as_deref())
+    }
+
+    /// `BAD_AUTHORITY` error when a target has no dialable address.
+    pub fn pairing_plan_empty_error(&self) -> MizarErrorInfo {
+        client_rules::pairing_plan_empty_error()
+    }
+
+    /// Whether a failed pairing route should fall through to the next route.
+    pub fn pairing_should_fall_through(&self, host_answered: bool) -> bool {
+        client_rules::pairing_should_fall_through(host_answered)
+    }
+
+    /// Map a pairing refusal status and body to an actionable error.
+    pub fn pairing_failure(&self, status: i64, body: String) -> MizarErrorInfo {
+        client_rules::pairing_failure(status, &body)
+    }
+
+    /// Human description for a pairing HTTP status.
+    pub fn pairing_describe_status(&self, status: i64) -> String {
+        client_rules::pairing_describe_status(status)
+    }
+
+    /// Error for a non-200 `/hello` response.
+    pub fn pairing_hello_failure(&self, status: i64) -> MizarErrorInfo {
+        client_rules::pairing_hello_failure(status)
+    }
+
+    /// Fallback error when no pairing route answered.
+    pub fn pairing_unreachable_error(&self) -> MizarErrorInfo {
+        client_rules::pairing_unreachable_error()
     }
 
     /// The `account.balance` object.
