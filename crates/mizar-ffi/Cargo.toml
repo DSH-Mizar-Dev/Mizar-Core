@@ -16,6 +16,7 @@ mizar-runtime.workspace = true
 mizar-store.workspace = true
 mizar-text.workspace = true
 thiserror.workspace = true
+serde_json.workspace = true
 uniffi.workspace = true
 
 [features]

@@ -9,6 +9,7 @@
 
 mod bridge;
 mod directory;
+mod directory_core;
 mod files;
 mod frame;
 mod mizar_net;
@@ -24,6 +25,9 @@ mod store;
 mod text;
 mod tier;
 
+pub use directory_core::{
+    CatalogRequestInfo, DirectoryDecisionInfo, DirectorySnapshotInfo, SessionDirectoryCore,
+};
 pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
 pub use mizar_net::{
