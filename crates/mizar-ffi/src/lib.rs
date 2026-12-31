@@ -11,6 +11,7 @@ mod bridge;
 mod files;
 mod frame;
 mod narrative;
+mod notice;
 mod poll;
 mod preview;
 mod route;
@@ -19,6 +20,7 @@ mod text;
 
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
 pub use narrative::NarrativeTurnRef;
+pub use notice::NoticeKind;
 pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
 pub use preview::PreviewHistoryCore;
 pub use route::RouteEndpoint;
@@ -1647,6 +1649,21 @@ impl CoreHandle {
     /// Decode one state frame with a stable failure kind.
     pub fn state_frame_decode(&self, bytes: Vec<u8>) -> FrameDecodeResult {
         frame::decode(&bytes)
+    }
+
+    /// Classify one conversation notice.
+    pub fn notice_classify(&self, text: String) -> NoticeKind {
+        notice::classify(&text)
+    }
+
+    /// Drop provider prefix/quotes from a model name.
+    pub fn notice_clean_model_name(&self, raw: String) -> String {
+        notice::clean_model_name(&raw)
+    }
+
+    /// Canonical reasoning-effort token.
+    pub fn notice_normalized_effort(&self, raw: String) -> String {
+        notice::normalized_effort(&raw)
     }
 }
 
