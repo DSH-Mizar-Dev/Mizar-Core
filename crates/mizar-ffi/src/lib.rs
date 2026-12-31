@@ -32,6 +32,7 @@ pub use presence::HostEnginePresenceCore;
 pub use preview::PreviewHistoryCore;
 pub use route::RouteEndpoint;
 pub use store::SentMediaIndex;
+pub use tier::RelayTierCore;
 
 use std::sync::{Arc, Mutex};
 
