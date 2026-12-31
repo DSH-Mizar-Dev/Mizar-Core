@@ -19,6 +19,7 @@ mod preview;
 mod route;
 mod store;
 mod text;
+mod tier;
 
 pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
@@ -1815,6 +1816,31 @@ impl CoreHandle {
     /// Why an authority is not local, when it is not.
     pub fn local_network_reason_not_local(&self, authority: String) -> Option<String> {
         mizar_runtime::reason_not_local(&authority).map(str::to_string)
+    }
+
+    /// Scheme-and-host origin of a relay URL, lowercased.
+    pub fn relay_canonical_origin(&self, value: String) -> Option<String> {
+        tier::canonical_origin(&value)
+    }
+
+    /// The other public relay preserving the room path.
+    pub fn relay_alternate(&self, base_url: String) -> Option<String> {
+        tier::alternate(&base_url)
+    }
+
+    /// Rebase a room URL onto another relay origin.
+    pub fn relay_rebased(&self, base_url: String, origin: String) -> Option<String> {
+        tier::rebased(&base_url, &origin)
+    }
+
+    /// Index of the paired host a launch should open, or `-1`.
+    pub fn host_preferred_index(
+        &self,
+        host_ids: Vec<String>,
+        paired_at_ms: Vec<i64>,
+        last_opened_id: Option<String>,
+    ) -> i64 {
+        tier::preferred_host_index(&host_ids, &paired_at_ms, last_opened_id.as_deref())
     }
 }
 
