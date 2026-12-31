@@ -9,6 +9,7 @@
 
 mod bridge;
 mod files;
+mod frame;
 mod narrative;
 mod poll;
 mod preview;
@@ -16,6 +17,7 @@ mod route;
 mod store;
 mod text;
 
+pub use frame::{DecodedStateFrame, FrameDecodeResult};
 pub use narrative::NarrativeTurnRef;
 pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
 pub use preview::PreviewHistoryCore;
@@ -1628,6 +1630,23 @@ impl CoreHandle {
             updated_at,
             row_content_revision.as_deref(),
         )
+    }
+
+    /// Encode one 13-byte-header state frame.
+    pub fn state_frame_encode(
+        &self,
+        state_code: u8,
+        flags: u8,
+        interval: u32,
+        text_seq: u32,
+        text: String,
+    ) -> Result<Vec<u8>, FfiError> {
+        frame::encode(state_code, flags, interval, text_seq, text).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Decode one state frame with a stable failure kind.
+    pub fn state_frame_decode(&self, bytes: Vec<u8>) -> FrameDecodeResult {
+        frame::decode(&bytes)
     }
 }
 
