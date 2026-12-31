@@ -25,7 +25,7 @@ mod tier;
 
 pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
-pub use mizar_net::{MizarNetTicketInfo, StunMappedAddress};
+pub use mizar_net::{IdentityInfo, MizarNetIdentityCore, MizarNetTicketInfo, StunMappedAddress};
 pub use narrative::NarrativeTurnRef;
 pub use notice::NoticeKind;
 pub use pairing::PairingTargetInfo;
@@ -1886,6 +1886,44 @@ impl CoreHandle {
     /// Parse a base64url ticket wire form.
     pub fn mizar_net_ticket_decode(&self, encoded: String) -> Result<MizarNetTicketInfo, FfiError> {
         mizar_net::ticket_decode(&encoded).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Identity from a raw 32-byte Ed25519 seed.
+    pub fn mizar_net_identity_from_seed(&self, seed: Vec<u8>) -> Result<IdentityInfo, FfiError> {
+        mizar_net::identity_from_seed(&seed).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Identity derived from a secret and purpose (`host` / `device`).
+    pub fn mizar_net_identity_derived(
+        &self,
+        secret: Vec<u8>,
+        purpose: String,
+    ) -> Result<IdentityInfo, FfiError> {
+        mizar_net::identity_derived(&secret, &purpose).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// This phone's identity derived from a device token.
+    pub fn mizar_net_identity_device(&self, token: String) -> IdentityInfo {
+        mizar_net::identity_device(&token)
+    }
+
+    /// Sign a message with the seed's endpoint key.
+    pub fn mizar_net_identity_sign(
+        &self,
+        seed: Vec<u8>,
+        message: Vec<u8>,
+    ) -> Result<Vec<u8>, FfiError> {
+        mizar_net::identity_sign(&seed, &message).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Verify a signature against an endpoint id.
+    pub fn mizar_net_identity_verify(
+        &self,
+        signature: Vec<u8>,
+        message: Vec<u8>,
+        endpoint_id: String,
+    ) -> bool {
+        mizar_net::identity_verify(&signature, &message, &endpoint_id)
     }
 }
 
