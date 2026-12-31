@@ -126,6 +126,7 @@ pub struct PunchSession {
     received: HashSet<u32>,
     ack_dirty: bool,
     smoothed_rtt_ms: f64,
+    has_rtt_sample: bool,
     last_received_ms: u64,
     idle: bool,
     stalled: bool,
@@ -177,6 +178,7 @@ impl PunchSession {
             received: HashSet::new(),
             ack_dirty: false,
             smoothed_rtt_ms: 0.0,
+            has_rtt_sample: false,
             last_received_ms: config.now_ms,
             idle: false,
             stalled: false,
@@ -216,7 +218,7 @@ impl PunchSession {
                 loss_percent: 50,
             };
         }
-        if self.smoothed_rtt_ms <= 0.0 {
+        if !self.has_rtt_sample {
             return PunchHealth::Unknown;
         }
         PunchHealth::Healthy { rtt_ms }
@@ -416,8 +418,9 @@ impl PunchSession {
                 continue;
             };
             let sample = now_ms.saturating_sub(pending.sent_at_ms) as f64;
-            if self.smoothed_rtt_ms == 0.0 {
+            if !self.has_rtt_sample {
                 self.smoothed_rtt_ms = sample;
+                self.has_rtt_sample = true;
             } else {
                 self.smoothed_rtt_ms = 0.875 * self.smoothed_rtt_ms + 0.125 * sample;
             }
