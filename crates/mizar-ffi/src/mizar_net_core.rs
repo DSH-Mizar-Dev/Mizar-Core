@@ -270,6 +270,23 @@ pub struct PunchEngineCore {
     inner: Mutex<EngineInner>,
 }
 
+pub(crate) fn engine_from_identity(
+    identity: Identity,
+    policy: Option<PunchPolicyInfo>,
+) -> PunchEngineCore {
+    let policy = policy.map(PunchPolicyInfo::to_runtime).unwrap_or_default();
+    PunchEngineCore {
+        inner: Mutex::new(EngineInner {
+            engine: PunchEngine::new(identity, policy),
+            bind: SocketAddr {
+                host: String::new(),
+                port: 0,
+            },
+            stun_servers: Vec::new(),
+        }),
+    }
+}
+
 #[uniffi::export]
 impl PunchEngineCore {
     /// An engine that has not bound or started yet.
@@ -472,6 +489,11 @@ impl PunchEngineCore {
     /// Close one session and queue its close datagram.
     pub fn close_session(&self, connection_id: u64) {
         lock(&self.inner).engine.close_session(connection_id);
+    }
+
+    /// Whether a session is closed or unknown.
+    pub fn session_is_closed(&self, connection_id: u64) -> bool {
+        lock(&self.inner).engine.session_is_closed(connection_id)
     }
 
     /// Pair the first reflexive address with a granted external port.

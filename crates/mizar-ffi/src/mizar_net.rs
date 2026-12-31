@@ -11,7 +11,7 @@ use mizar_protocol::{
     UPNP_SERVICE_TYPES,
 };
 
-use crate::mizar_net_core::CandidateInfo;
+use crate::mizar_net_core::{CandidateInfo, PunchEngineCore, PunchPolicyInfo};
 use crate::FfiError;
 
 #[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
@@ -232,6 +232,16 @@ impl MizarNetIdentityCore {
 
     pub fn sign(&self, message: Vec<u8>) -> Vec<u8> {
         Identity::from_seed(self.seed).sign(&message).to_vec()
+    }
+    /// Build a punch engine bound to this identity without exposing its seed.
+    pub fn make_engine(
+        &self,
+        policy: Option<PunchPolicyInfo>,
+    ) -> Result<PunchEngineCore, FfiError> {
+        Ok(crate::mizar_net_core::engine_from_identity(
+            Identity::from_seed(self.seed),
+            policy,
+        ))
     }
 }
 

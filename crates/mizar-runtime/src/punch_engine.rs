@@ -551,6 +551,14 @@ impl PunchEngine {
             .and_then(|live| live.session.pop_message())
     }
 
+    /// Whether the named session is closed or no longer present.
+    pub fn session_is_closed(&self, connection_id: u64) -> bool {
+        match self.sessions.get(&connection_id) {
+            Some(live) => live.session.is_closed(),
+            None => true,
+        }
+    }
+
     /// Close one session and queue its close datagram.
     pub fn close_session(&mut self, connection_id: u64) {
         if let Some(live) = self.sessions.get_mut(&connection_id) {
