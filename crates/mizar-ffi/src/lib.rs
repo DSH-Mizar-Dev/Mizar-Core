@@ -10,10 +10,12 @@
 mod bridge;
 mod narrative;
 mod poll;
+mod route;
 mod store;
 
 pub use narrative::NarrativeTurnRef;
 pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
+pub use route::RouteEndpoint;
 pub use store::SentMediaIndex;
 
 use std::sync::{Arc, Mutex};
@@ -1274,6 +1276,61 @@ impl CoreHandle {
         history_text: String,
     ) -> bool {
         narrative::is_truncated_prefix(&narrative_text, &history_text)
+    }
+
+    /// Whether one route is allowed by the transport switches.
+    pub fn route_allows(
+        &self,
+        endpoint: RouteEndpoint,
+        local_network_first: bool,
+        direct_connection: bool,
+    ) -> bool {
+        route::allows(&endpoint, local_network_first, direct_connection)
+    }
+
+    /// Allowed routes, keeping the caller's order.
+    pub fn route_allowed(
+        &self,
+        endpoints: Vec<RouteEndpoint>,
+        local_network_first: bool,
+        direct_connection: bool,
+    ) -> Vec<RouteEndpoint> {
+        route::allowed(&endpoints, local_network_first, direct_connection)
+    }
+
+    /// Distinct routes in reconnect order.
+    pub fn reconnect_routes(
+        &self,
+        endpoints: Vec<RouteEndpoint>,
+        active: Option<RouteEndpoint>,
+        trying_every_route: bool,
+        preferring_relay: bool,
+        allowing_local_network: bool,
+        allowing_direct_path: bool,
+    ) -> Vec<RouteEndpoint> {
+        route::reconnect_routes(
+            &endpoints,
+            active.as_ref(),
+            trying_every_route,
+            preferring_relay,
+            allowing_local_network,
+            allowing_direct_path,
+        )
+    }
+
+    /// Attempts one reconnect call gets.
+    pub fn reconnect_attempts(&self, route_count: u32, patient: bool) -> u32 {
+        route::reconnect_attempts(route_count, patient)
+    }
+
+    /// Whether a route goes through the relay.
+    pub fn reconnect_is_relay(&self, endpoint: RouteEndpoint) -> bool {
+        route::reconnect_is_relay(&endpoint)
+    }
+
+    /// Whether a route goes straight at the computer.
+    pub fn reconnect_is_direct(&self, endpoint: RouteEndpoint) -> bool {
+        route::reconnect_is_direct(&endpoint)
     }
 
     /// `MizarSentMedia/index.json` contents, or `[]` when missing or unreadable.
