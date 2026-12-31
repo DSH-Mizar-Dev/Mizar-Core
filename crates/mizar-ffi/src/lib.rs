@@ -33,7 +33,8 @@ pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
 pub use mizar_net::{
     AcksInfo, CloseInfo, DataPacketInfo, HandshakeInfo, IdentityInfo, MizarNetIdentityCore,
-    MizarNetTicketInfo, PacketHeaderInfo, ParsedHello, SessionKeysInfo, StunMappedAddress,
+    MizarNetTicketInfo, NatpmpDecodeInfo, PacketHeaderInfo, ParsedHello, SessionKeysInfo,
+    SignalMessageInfo, StunMappedAddress, UpnpDeviceInfo,
 };
 pub use mizar_net_core::{
     CandidateInfo, CandidateKindInfo, DatagramInfo, DialOutcomeInfo, HostPortInfo, PortMappingInfo,
@@ -2089,6 +2090,105 @@ impl CoreHandle {
     /// Parse a close packet.
     pub fn mizar_net_parse_close(&self, data: Vec<u8>) -> Option<CloseInfo> {
         mizar_net::punch_parse_close(&data)
+    }
+
+    /// Encode one signaling message as sorted-key JSON.
+    pub fn mizar_net_signal_encode(&self, message: SignalMessageInfo) -> String {
+        mizar_net::signal_encode(&message)
+    }
+
+    /// Decode one signaling JSON frame.
+    pub fn mizar_net_signal_decode(&self, text: String) -> Result<SignalMessageInfo, FfiError> {
+        mizar_net::signal_decode(&text).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Sort candidates by ICE priority, best first.
+    pub fn mizar_net_sort_candidates(&self, candidates: Vec<CandidateInfo>) -> Vec<CandidateInfo> {
+        mizar_net::sort_candidates(&candidates)
+    }
+
+    /// Build a twelve-byte NAT-PMP UDP mapping request.
+    pub fn mizar_net_natpmp_request(
+        &self,
+        internal_port: u16,
+        suggested: u16,
+        lifetime: u32,
+    ) -> Vec<u8> {
+        mizar_net::natpmp_request(internal_port, suggested, lifetime)
+    }
+
+    /// Decode a NAT-PMP mapping response.
+    pub fn mizar_net_natpmp_decode(&self, data: Vec<u8>) -> NatpmpDecodeInfo {
+        mizar_net::natpmp_decode(&data)
+    }
+
+    /// Escape XML text for a SOAP argument.
+    pub fn mizar_net_upnp_escape(&self, value: String) -> String {
+        mizar_net::upnp_escape(&value)
+    }
+
+    /// Build one SOAP envelope from parallel argument lists.
+    pub fn mizar_net_upnp_soap_envelope(
+        &self,
+        action: String,
+        service_type: String,
+        argument_names: Vec<String>,
+        argument_values: Vec<String>,
+    ) -> Result<String, FfiError> {
+        mizar_net::upnp_soap(&action, &service_type, &argument_names, &argument_values)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// The canonical AddPortMapping SOAP body.
+    pub fn mizar_net_upnp_add_port_mapping_body(
+        &self,
+        service_type: String,
+        external_port: u16,
+        internal_port: u16,
+        local_address: String,
+        lifetime: u32,
+    ) -> String {
+        mizar_net::upnp_add_body(
+            &service_type,
+            external_port,
+            internal_port,
+            &local_address,
+            lifetime,
+        )
+    }
+
+    /// Extract the UPnP error code from a fault document.
+    pub fn mizar_net_upnp_error_code(&self, xml: String) -> String {
+        mizar_net::upnp_error(&xml)
+    }
+
+    /// Parse an IGD description document into its control endpoint.
+    pub fn mizar_net_upnp_parse_description(
+        &self,
+        xml: String,
+        location: String,
+    ) -> Option<UpnpDeviceInfo> {
+        mizar_net::upnp_description(&xml, &location)
+    }
+
+    /// The SSDP M-SEARCH request line.
+    pub fn mizar_net_upnp_ssdp_search(&self) -> String {
+        mizar_net::upnp_search()
+    }
+
+    /// The LOCATION header of an SSDP reply.
+    pub fn mizar_net_upnp_ssdp_location(&self, text: String) -> Option<String> {
+        mizar_net::upnp_location(&text)
+    }
+
+    /// Half-lease renewal interval in milliseconds.
+    pub fn mizar_net_upnp_renew_interval_ms(&self, lifetime: u32) -> u64 {
+        mizar_net::upnp_renew_ms(lifetime)
+    }
+
+    /// IGD service types in preference order.
+    pub fn mizar_net_upnp_service_types(&self) -> Vec<String> {
+        mizar_net::upnp_service_types()
     }
 
     /// Apply legacy session rows additively to a stored directory index.

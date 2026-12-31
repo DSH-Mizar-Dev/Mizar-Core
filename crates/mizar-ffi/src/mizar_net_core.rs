@@ -80,7 +80,7 @@ pub enum CandidateKindInfo {
 }
 
 impl CandidateKindInfo {
-    fn to_runtime(self) -> CandidateKind {
+    pub(crate) fn to_runtime(self) -> CandidateKind {
         match self {
             Self::Host => CandidateKind::Host,
             Self::ServerReflexive => CandidateKind::ServerReflexive,
@@ -88,7 +88,7 @@ impl CandidateKindInfo {
         }
     }
 
-    fn from_runtime(kind: CandidateKind) -> Self {
+    pub(crate) fn from_runtime(kind: CandidateKind) -> Self {
         match kind {
             CandidateKind::Host => Self::Host,
             CandidateKind::ServerReflexive => Self::ServerReflexive,
@@ -112,7 +112,7 @@ pub struct CandidateInfo {
 }
 
 impl CandidateInfo {
-    fn to_runtime(&self) -> Candidate {
+    pub(crate) fn to_runtime(&self) -> Candidate {
         let kind = self.kind.to_runtime();
         if self.priority == 0 {
             Candidate::new(kind, self.address.clone(), self.port, 0)
@@ -126,7 +126,7 @@ impl CandidateInfo {
         }
     }
 
-    fn from_runtime(candidate: &Candidate) -> Self {
+    pub(crate) fn from_runtime(candidate: &Candidate) -> Self {
         Self {
             kind: CandidateKindInfo::from_runtime(candidate.kind),
             address: candidate.address.clone(),

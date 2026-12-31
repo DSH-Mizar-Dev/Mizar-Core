@@ -1,12 +1,17 @@
 //! STUN and dial-ticket codecs for the phone shells.
 
 use mizar_protocol::{
-    ack_packet, binding_request, close_packet, data_packet, handshake_message, header, hello,
-    keepalive, looks_like_stun, open_data, parse_acks, parse_binding_response, parse_close,
-    parse_data, parse_header, parse_hello, seal_data, session_keys, session_salt, transaction_id,
-    x25519, x25519_public, Identity, MappedAddress, PacketType, Purpose, Ticket,
+    ack_packet, add_port_mapping_body, binding_request, close_packet, data_packet,
+    decode_natpmp_response, decode_signal, encode_natpmp_request, encode_signal, escape_xml,
+    handshake_message, header, hello, keepalive, looks_like_stun, open_data, parse_acks,
+    parse_binding_response, parse_close, parse_data, parse_description, parse_header, parse_hello,
+    renew_interval_ms, seal_data, session_keys, session_salt, soap_envelope, sort_by_priority,
+    ssdp_location, ssdp_search, transaction_id, upnp_error_code, x25519, x25519_public, Identity,
+    MappedAddress, NatpmpError, PacketType, Purpose, Signal, SignalError, SignalHello, Ticket,
+    UPNP_SERVICE_TYPES,
 };
 
+use crate::mizar_net_core::CandidateInfo;
 use crate::FfiError;
 
 #[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
@@ -454,4 +459,171 @@ mod tests {
         assert_eq!(decoded.endpoint_id, endpoint);
         assert!(ticket_decode("!!!!").is_err());
     }
+}
+
+/// One signaling message for the UniFFI bridge.
+#[derive(uniffi::Enum, Clone, Debug, PartialEq)]
+pub enum SignalMessageInfo {
+    Hello {
+        endpoint_id: String,
+        candidates: Vec<CandidateInfo>,
+        token: Option<String>,
+    },
+    Candidates {
+        candidates: Vec<CandidateInfo>,
+    },
+    Bye {
+        reason: String,
+    },
+}
+
+/// A control endpoint taken from a UPnP description.
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct UpnpDeviceInfo {
+    pub control_url: String,
+    pub service_type: String,
+}
+
+/// Result of decoding one NAT-PMP response datagram.
+#[derive(uniffi::Enum, Clone, Debug, Eq, PartialEq)]
+pub enum NatpmpDecodeInfo {
+    Ok {
+        external_port: u16,
+        lifetime_seconds: u32,
+    },
+    Short,
+    NotVersion0,
+    UnexpectedOpcode,
+    Refused {
+        code: u16,
+    },
+}
+
+pub(crate) fn signal_encode(message: &SignalMessageInfo) -> String {
+    let signal = match message {
+        SignalMessageInfo::Hello {
+            endpoint_id,
+            candidates,
+            token,
+        } => Signal::Hello(SignalHello {
+            endpoint_id: endpoint_id.clone(),
+            candidates: candidates.iter().map(CandidateInfo::to_runtime).collect(),
+            token: token.clone(),
+        }),
+        SignalMessageInfo::Candidates { candidates } => {
+            Signal::Candidates(candidates.iter().map(CandidateInfo::to_runtime).collect())
+        }
+        SignalMessageInfo::Bye { reason } => Signal::Bye {
+            reason: reason.clone(),
+        },
+    };
+    encode_signal(&signal)
+}
+
+pub(crate) fn signal_decode(text: &str) -> Result<SignalMessageInfo, SignalError> {
+    Ok(match decode_signal(text)? {
+        Signal::Hello(hello) => SignalMessageInfo::Hello {
+            endpoint_id: hello.endpoint_id,
+            candidates: hello
+                .candidates
+                .iter()
+                .map(CandidateInfo::from_runtime)
+                .collect(),
+            token: hello.token,
+        },
+        Signal::Candidates(candidates) => SignalMessageInfo::Candidates {
+            candidates: candidates.iter().map(CandidateInfo::from_runtime).collect(),
+        },
+        Signal::Bye { reason } => SignalMessageInfo::Bye { reason },
+    })
+}
+
+pub(crate) fn sort_candidates(candidates: &[CandidateInfo]) -> Vec<CandidateInfo> {
+    let mut runtime: Vec<_> = candidates.iter().map(CandidateInfo::to_runtime).collect();
+    sort_by_priority(&mut runtime);
+    runtime.iter().map(CandidateInfo::from_runtime).collect()
+}
+
+pub(crate) fn natpmp_request(internal_port: u16, suggested: u16, lifetime: u32) -> Vec<u8> {
+    encode_natpmp_request(internal_port, suggested, lifetime).to_vec()
+}
+
+pub(crate) fn natpmp_decode(data: &[u8]) -> NatpmpDecodeInfo {
+    match decode_natpmp_response(data) {
+        Ok(mapping) => NatpmpDecodeInfo::Ok {
+            external_port: mapping.external_port,
+            lifetime_seconds: mapping.lifetime_seconds,
+        },
+        Err(NatpmpError::Short) => NatpmpDecodeInfo::Short,
+        Err(NatpmpError::NotVersion0) => NatpmpDecodeInfo::NotVersion0,
+        Err(NatpmpError::UnexpectedOpcode) => NatpmpDecodeInfo::UnexpectedOpcode,
+        Err(NatpmpError::Refused(code)) => NatpmpDecodeInfo::Refused { code },
+    }
+}
+
+pub(crate) fn upnp_escape(value: &str) -> String {
+    escape_xml(value)
+}
+
+pub(crate) fn upnp_soap(
+    action: &str,
+    service_type: &str,
+    names: &[String],
+    values: &[String],
+) -> Result<String, ()> {
+    if names.len() != values.len() {
+        return Err(());
+    }
+    let arguments: Vec<(&str, &str)> = names
+        .iter()
+        .zip(values.iter())
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    Ok(soap_envelope(action, service_type, &arguments))
+}
+
+pub(crate) fn upnp_add_body(
+    service_type: &str,
+    external_port: u16,
+    internal_port: u16,
+    local_address: &str,
+    lifetime_seconds: u32,
+) -> String {
+    add_port_mapping_body(
+        service_type,
+        external_port,
+        internal_port,
+        local_address,
+        lifetime_seconds,
+    )
+}
+
+pub(crate) fn upnp_error(xml: &str) -> String {
+    upnp_error_code(xml)
+}
+
+pub(crate) fn upnp_description(xml: &str, location: &str) -> Option<UpnpDeviceInfo> {
+    parse_description(xml, location).map(|device| UpnpDeviceInfo {
+        control_url: device.control_url,
+        service_type: device.service_type,
+    })
+}
+
+pub(crate) fn upnp_search() -> String {
+    ssdp_search()
+}
+
+pub(crate) fn upnp_location(text: &str) -> Option<String> {
+    ssdp_location(text)
+}
+
+pub(crate) fn upnp_renew_ms(lifetime: u32) -> u64 {
+    renew_interval_ms(lifetime)
+}
+
+pub(crate) fn upnp_service_types() -> Vec<String> {
+    UPNP_SERVICE_TYPES
+        .iter()
+        .map(|service| (*service).to_string())
+        .collect()
 }
