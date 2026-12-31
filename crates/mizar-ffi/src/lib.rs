@@ -13,6 +13,7 @@ mod directory_core;
 mod files;
 mod frame;
 mod mizar_net;
+mod mizar_net_core;
 mod narrative;
 mod notice;
 mod overlay;
@@ -33,6 +34,11 @@ pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateCha
 pub use mizar_net::{
     AcksInfo, CloseInfo, DataPacketInfo, HandshakeInfo, IdentityInfo, MizarNetIdentityCore,
     MizarNetTicketInfo, PacketHeaderInfo, ParsedHello, StunMappedAddress,
+};
+pub use mizar_net_core::{
+    CandidateInfo, CandidateKindInfo, DatagramInfo, DialOutcomeInfo, HostPortInfo, PortMappingInfo,
+    PunchEngineCore, PunchHealthInfo, PunchIntentInfo, PunchPolicyInfo, PunchRoleInfo,
+    PunchSessionCore, PunchSessionOpenInfo,
 };
 pub use narrative::NarrativeTurnRef;
 pub use notice::NoticeKind;
