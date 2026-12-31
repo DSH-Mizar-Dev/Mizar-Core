@@ -1796,6 +1796,26 @@ impl CoreHandle {
     pub fn stash_overlay_legacy_path(&self, directory: String, host_id: String) -> String {
         overlay::legacy_path(&directory, &host_id)
     }
+
+    /// Host part of an authority, lowercased.
+    pub fn local_network_host_of(&self, authority: String) -> Option<String> {
+        mizar_runtime::host_of(&authority)
+    }
+
+    /// Whether an authority is a local-network route.
+    pub fn local_network_is_local(&self, authority: String) -> bool {
+        mizar_runtime::is_local(&authority)
+    }
+
+    /// Whether an authority dials this device itself.
+    pub fn local_network_is_loopback(&self, authority: String) -> bool {
+        mizar_runtime::is_loopback(&authority)
+    }
+
+    /// Why an authority is not local, when it is not.
+    pub fn local_network_reason_not_local(&self, authority: String) -> Option<String> {
+        mizar_runtime::reason_not_local(&authority).map(str::to_string)
+    }
 }
 
 /// File name and directory split for a git path.
