@@ -96,6 +96,62 @@ pub(crate) fn sent_media_file_name(file_name: &str) -> String {
     mizar_store::sent_media_file_name(file_name)
 }
 
+/// `{directory}/{sanitized session id}.json`.
+pub(crate) fn conversation_path(directory: &str, session_id: &str) -> String {
+    mizar_store::conversation_file_path(Path::new(directory), session_id)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// One conversation JSON, or `null` when missing or unreadable.
+pub(crate) fn conversation_load_json(directory: &str, session_id: &str) -> String {
+    match mizar_store::load_conversation(Path::new(directory), session_id) {
+        Ok(Some(conversation)) => conversation
+            .to_json()
+            .unwrap_or_else(|_| "null".to_string()),
+        _ => "null".to_string(),
+    }
+}
+
+/// Validate and atomically write one conversation JSON.
+pub(crate) fn conversation_store_json(
+    directory: &str,
+    session_id: &str,
+    conversation_json: &str,
+) -> Result<(), ()> {
+    let conversation =
+        mizar_store::CachedConversation::from_json(conversation_json).map_err(|_| ())?;
+    if conversation.session_id != session_id {
+        return Err(());
+    }
+    mizar_store::store_conversation(Path::new(directory), &conversation).map_err(|_| ())
+}
+
+/// Next backoff delay in seconds for one attempt and random draw.
+pub(crate) fn backoff_next_delay(
+    steps: Vec<f64>,
+    jitter: f64,
+    attempt: u32,
+    random: f64,
+) -> Result<f64, ()> {
+    if steps.is_empty() {
+        return Err(());
+    }
+    let mut backoff = mizar_runtime::Backoff::new(steps, jitter);
+    // Walk the schedule to the current attempt so the result matches the
+    // runtime state machine without exposing its counter.
+    let mut delay = 0.0;
+    for _ in 0..=attempt {
+        delay = backoff.next_delay(|| random);
+    }
+    Ok(delay)
+}
+
+/// Clamp a jitter fraction into `[0, 0.99]`.
+pub(crate) fn backoff_clamped_jitter(jitter: f64) -> f64 {
+    jitter.clamp(0.0, 0.99)
+}
+
 fn preview_key(host_id: &str, session_id: &str, path: &str) -> mizar_store::PreviewCacheKey {
     mizar_store::PreviewCacheKey {
         host_id: host_id.to_string(),
@@ -369,6 +425,41 @@ mod tests {
         let removed = index.remove_at_json(0).expect("remove");
         assert!(removed.contains("AAAAAAAA"));
         assert_eq!(index.oldest_index(), -1);
+    }
+
+    #[test]
+    fn conversation_index_round_trips() {
+        let root = std::env::temp_dir().join(format!(
+            "mizar-ffi-conv-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|time| time.as_nanos())
+                .unwrap_or(0)
+        ));
+        let root_text = root.to_string_lossy().into_owned();
+        assert_eq!(conversation_load_json(&root_text, "s"), "null");
+        assert!(conversation_path(&root_text, "a/b").ends_with("a_b.json"));
+        let json = r#"{"sessionId":"s","items":[],"syncedAt":800000000,"hasMore":false}"#;
+        conversation_store_json(&root_text, "s", json).expect("store");
+        let loaded = conversation_load_json(&root_text, "s");
+        assert!(loaded.contains("sessionId"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn backoff_formula_follows_the_schedule() {
+        assert_eq!(
+            backoff_next_delay(vec![0.5, 1.0, 2.0], 0.0, 2, 0.5).expect("delay"),
+            2.0
+        );
+        assert_eq!(
+            backoff_next_delay(vec![10.0], 0.5, 0, 0.0).expect("delay"),
+            5.0
+        );
+        assert!(backoff_next_delay(vec![], 0.5, 0, 0.5).is_err());
+        assert_eq!(backoff_clamped_jitter(5.0), 0.99);
+        assert_eq!(backoff_clamped_jitter(-1.0), 0.0);
     }
 
     #[test]

@@ -1476,6 +1476,43 @@ impl CoreHandle {
         store::stash_store_json(&directory, &host_id, &session_id, &records_json)
             .map_err(|_| FfiError::BadPayload)
     }
+
+    /// `{directory}/{sanitized session id}.json`.
+    pub fn conversation_path(&self, directory: String, session_id: String) -> String {
+        store::conversation_path(&directory, &session_id)
+    }
+
+    /// One conversation JSON, or `null` when missing or unreadable.
+    pub fn conversation_load_json(&self, directory: String, session_id: String) -> String {
+        store::conversation_load_json(&directory, &session_id)
+    }
+
+    /// Validate and atomically write one conversation JSON.
+    pub fn conversation_store_json(
+        &self,
+        directory: String,
+        session_id: String,
+        conversation_json: String,
+    ) -> Result<(), FfiError> {
+        store::conversation_store_json(&directory, &session_id, &conversation_json)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Next backoff delay in seconds for one attempt and random draw.
+    pub fn backoff_next_delay(
+        &self,
+        steps: Vec<f64>,
+        jitter: f64,
+        attempt: u32,
+        random: f64,
+    ) -> Result<f64, FfiError> {
+        store::backoff_next_delay(steps, jitter, attempt, random).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Clamp a jitter fraction into `[0, 0.99]`.
+    pub fn backoff_clamped_jitter(&self, jitter: f64) -> f64 {
+        store::backoff_clamped_jitter(jitter)
+    }
 }
 
 impl Default for CoreHandle {
