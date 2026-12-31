@@ -142,6 +142,12 @@ pub fn encode_sent_media_bundle(bundle: &SentMediaBundle) -> Result<String, Stor
     Ok(encode_bundle(bundle)?.to_json())
 }
 
+/// Decode one bundle object from its index JSON.
+pub fn decode_sent_media_bundle(text: &str) -> Result<SentMediaBundle, StoreError> {
+    let root = parse_root(text)?;
+    decode_bundle(&root)
+}
+
 pub fn encode_sent_media_index(bundles: &[SentMediaBundle]) -> Result<String, StoreError> {
     let mut items = Vec::with_capacity(bundles.len());
     for bundle in bundles {

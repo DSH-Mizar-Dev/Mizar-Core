@@ -12,6 +12,7 @@ mod narrative;
 mod store;
 
 pub use narrative::NarrativeTurnRef;
+pub use store::SentMediaIndex;
 
 use std::sync::{Arc, Mutex};
 
@@ -402,6 +403,65 @@ struct Link {
 // SAFETY: `BridgeSocket` holds only `Arc<Mutex<_>>`. The factory closes over
 // that same `Arc`. Both are `Send`, and the connection state is plain data.
 unsafe impl Send for Link {}
+
+#[uniffi::export]
+impl SentMediaIndex {
+    /// Load the on-disk index. A missing or unreadable file is empty.
+    #[uniffi::constructor]
+    pub fn load(root: String) -> Self {
+        store::index_load(&root)
+    }
+
+    /// Full index JSON for diagnostics and tests.
+    pub fn all_json(&self) -> String {
+        store::index_all_json(self)
+    }
+
+    /// Append one bundle JSON object.
+    pub fn append_json(&self, bundle_json: String) -> Result<(), FfiError> {
+        store::index_append_json(self, &bundle_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Remove the bundle at an index and return its JSON.
+    pub fn remove_at_json(&self, position: i64) -> Result<String, FfiError> {
+        store::index_remove_at_json(self, position).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Remove a bundle by id (case-insensitive UUID text).
+    pub fn remove_id(&self, id: String) {
+        let _ = store::index_remove_id(self, &id);
+    }
+
+    /// Drop every bundle from memory.
+    pub fn clear(&self) {
+        store::index_clear(self);
+    }
+
+    /// Atomically write `index.json` with sorted keys.
+    pub fn save(&self, root: String) -> Result<(), FfiError> {
+        store::index_save(self, &root).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Bundles matching one session and prompt text, oldest first.
+    pub fn bundles_matching_json(&self, text: String, session_id: String) -> String {
+        store::index_bundles_matching_json(self, &text, &session_id)
+    }
+
+    /// One bundle counted from the newest match, or `null`.
+    pub fn bundle_matching_json(
+        &self,
+        text: String,
+        session_id: String,
+        occurrence_from_end: i64,
+    ) -> String {
+        store::index_bundle_matching_json(self, &text, &session_id, occurrence_from_end)
+    }
+
+    /// Index of the bundle LRU removes first, or `-1` when empty.
+    pub fn oldest_index(&self) -> i64 {
+        store::index_oldest_index(self)
+    }
+}
 
 #[uniffi::export]
 impl CoreHandle {

@@ -5,6 +5,22 @@
 //! Android agree on one implementation.
 
 use std::path::Path;
+use std::sync::Mutex;
+
+/// One in-memory sent-media index. Parsing and encoding happen on mutation,
+/// never on each view lookup.
+#[derive(uniffi::Object)]
+pub struct SentMediaIndex {
+    pub(crate) bundles: Mutex<Vec<mizar_store::SentMediaBundle>>,
+}
+
+impl SentMediaIndex {
+    pub(crate) fn from_bundles(bundles: Vec<mizar_store::SentMediaBundle>) -> Self {
+        Self {
+            bundles: Mutex::new(bundles),
+        }
+    }
+}
 
 /// Load `index.json` as a JSON array. Missing or unreadable is `[]`, matching
 /// the Swift store's first-launch and corrupt-file fallback.
@@ -80,6 +96,92 @@ pub(crate) fn sent_media_file_name(file_name: &str) -> String {
     mizar_store::sent_media_file_name(file_name)
 }
 
+fn lock_index(
+    index: &SentMediaIndex,
+) -> std::sync::MutexGuard<'_, Vec<mizar_store::SentMediaBundle>> {
+    index
+        .bundles
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+/// Load `index.json` into a fresh in-memory index.
+pub(crate) fn index_load(root: &str) -> SentMediaIndex {
+    let bundles = mizar_store::load_sent_media_index(Path::new(root)).unwrap_or_default();
+    SentMediaIndex::from_bundles(bundles)
+}
+
+pub(crate) fn index_all_json(index: &SentMediaIndex) -> String {
+    let bundles = lock_index(index);
+    mizar_store::encode_sent_media_index(&bundles).unwrap_or_else(|_| "[]".to_string())
+}
+
+pub(crate) fn index_append_json(index: &SentMediaIndex, bundle_json: &str) -> Result<(), ()> {
+    let bundle = mizar_store::decode_sent_media_bundle(bundle_json).map_err(|_| ())?;
+    lock_index(index).push(bundle);
+    Ok(())
+}
+
+pub(crate) fn index_remove_at_json(index: &SentMediaIndex, position: i64) -> Result<String, ()> {
+    let mut bundles = lock_index(index);
+    if position < 0 || position as usize >= bundles.len() {
+        return Err(());
+    }
+    let removed = bundles.remove(position as usize);
+    mizar_store::encode_sent_media_bundle(&removed).map_err(|_| ())
+}
+
+pub(crate) fn index_remove_id(index: &SentMediaIndex, id: &str) -> Result<(), ()> {
+    let mut bundles = lock_index(index);
+    bundles.retain(|bundle| !bundle.id.eq_ignore_ascii_case(id));
+    Ok(())
+}
+
+pub(crate) fn index_clear(index: &SentMediaIndex) {
+    lock_index(index).clear();
+}
+
+pub(crate) fn index_save(index: &SentMediaIndex, root: &str) -> Result<(), ()> {
+    let bundles = lock_index(index);
+    mizar_store::store_sent_media_index(Path::new(root), &bundles).map_err(|_| ())
+}
+
+pub(crate) fn index_bundles_matching_json(
+    index: &SentMediaIndex,
+    text: &str,
+    session_id: &str,
+) -> String {
+    let bundles = lock_index(index);
+    let matched: Vec<mizar_store::SentMediaBundle> =
+        mizar_store::bundles_matching(&bundles, text, session_id)
+            .into_iter()
+            .cloned()
+            .collect();
+    mizar_store::encode_sent_media_index(&matched).unwrap_or_else(|_| "[]".to_string())
+}
+
+pub(crate) fn index_bundle_matching_json(
+    index: &SentMediaIndex,
+    text: &str,
+    session_id: &str,
+    occurrence_from_end: i64,
+) -> String {
+    let bundles = lock_index(index);
+    match mizar_store::bundle_matching(&bundles, text, session_id, occurrence_from_end) {
+        Some(bundle) => {
+            mizar_store::encode_sent_media_bundle(bundle).unwrap_or_else(|_| "null".to_string())
+        }
+        None => "null".to_string(),
+    }
+}
+
+pub(crate) fn index_oldest_index(index: &SentMediaIndex) -> i64 {
+    let bundles = lock_index(index);
+    mizar_store::oldest_bundle_index(&bundles)
+        .map(|position| position as i64)
+        .unwrap_or(-1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +247,33 @@ mod tests {
         assert!(loaded.contains("AAAAAAAA"));
         assert_eq!(sent_media_oldest_index(&loaded).expect("oldest"), 0);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stateful_index_keeps_one_parse_and_matches() {
+        let index = crate::SentMediaIndex::load("/nonexistent-mizar-index-test".to_string());
+        assert_eq!(index.oldest_index(), -1);
+        let bundle = r#"{
+            "id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+            "sessionId":"s1",
+            "promptKey":"look",
+            "isMediaOnlyPlaceholder":false,
+            "createdAt":800000000,
+            "items":[]
+        }"#;
+        index.append_json(bundle.to_string()).expect("append");
+        assert_eq!(index.oldest_index(), 0);
+        assert!(index.all_json().contains("AAAAAAAA"));
+        assert!(index
+            .bundle_matching_json("look".into(), "s1".into(), 0)
+            .contains("AAAAAAAA"));
+        assert_eq!(
+            index.bundle_matching_json("miss".into(), "s1".into(), 0),
+            "null"
+        );
+        let removed = index.remove_at_json(0).expect("remove");
+        assert!(removed.contains("AAAAAAAA"));
+        assert_eq!(index.oldest_index(), -1);
     }
 
     #[test]
