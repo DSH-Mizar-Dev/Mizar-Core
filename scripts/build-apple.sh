@@ -41,19 +41,24 @@ cp "$bindings/"*.h "$headers/"
 modulemap="$(find "$bindings" -name '*.modulemap' -print -quit)"
 cp "$modulemap" "$headers/module.modulemap"
 
-for triple in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
+for triple in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin; do
     cargo build -p mizar-ffi --release --target "$triple" --target-dir "$target_dir"
 done
 
-mkdir -p "$out/sim"
+mkdir -p "$out/sim" "$out/macos"
 lipo -create \
     "$target_dir/aarch64-apple-ios-sim/release/libmizar_ffi.a" \
     "$target_dir/x86_64-apple-ios/release/libmizar_ffi.a" \
     -output "$out/sim/libmizar_ffi.a"
+lipo -create \
+    "$target_dir/aarch64-apple-darwin/release/libmizar_ffi.a" \
+    "$target_dir/x86_64-apple-darwin/release/libmizar_ffi.a" \
+    -output "$out/macos/libmizar_ffi.a"
 
 xcodebuild -create-xcframework \
     -library "$target_dir/aarch64-apple-ios/release/libmizar_ffi.a" -headers "$headers" \
     -library "$out/sim/libmizar_ffi.a" -headers "$headers" \
+    -library "$out/macos/libmizar_ffi.a" -headers "$headers" \
     -output "$out/MizarCore.xcframework"
 
 {
