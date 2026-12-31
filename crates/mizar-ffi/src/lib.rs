@@ -9,9 +9,11 @@
 
 mod bridge;
 mod narrative;
+mod poll;
 mod store;
 
 pub use narrative::NarrativeTurnRef;
+pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
 pub use store::SentMediaIndex;
 
 use std::sync::{Arc, Mutex};
