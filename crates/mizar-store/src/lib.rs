@@ -6,6 +6,7 @@
 //! rewrite unrelated files.
 
 mod conversation;
+mod conversation_merge;
 mod date;
 mod error;
 mod io;
@@ -22,6 +23,12 @@ pub use conversation::{
     conversation_file_path, load_conversation, store_conversation, CachedConversation,
     ConversationItem, ConversationTurn, DeliveredFile, MessageRole, TurnTokenUsage,
     CONVERSATION_DIRECTORY, SEQ_PRECISION_LIMIT,
+};
+pub use conversation_merge::{
+    collapse_continuations_json, conversation_items_json, conversation_turns_json,
+    merge_conversations_json, merge_turns_json, merge_unknown_echo_json,
+    reclaim_stranded_prompts_json, repairing_overfolded_chains_json, settling_confirmed_runs_json,
+    settling_stale_runs_json, stale_running_turn_json,
 };
 pub use date::SwiftDate;
 pub use error::StoreError;

@@ -2725,6 +2725,115 @@ impl CoreHandle {
         )
         .map_err(|_| FfiError::BadPayload)
     }
+
+    /// Restore and validate the durable session outbox journal JSON.
+    ///
+    /// Returns an envelope `{"journal": <journal>, ...}` on success, or
+    /// `{"journal": null, "error": "corruptJournal"}` when the stored text is
+    /// not a valid schema-v1 journal.
+    pub fn outbox_restore_json(&self, stored: Option<String>) -> String {
+        match mizar_session::restore_json(stored.as_deref()) {
+            Ok(journal) => format!(r#"{{"journal":{journal},"result":null}}"#),
+            Err(code) => {
+                let escaped = serde_json::to_string(&code)
+                    .unwrap_or_else(|_| "\"corruptJournal\"".to_string());
+                format!(r#"{{"journal":null,"result":null,"error":{escaped}}}"#)
+            }
+        }
+    }
+
+    /// Apply one command to the session outbox journal in the pure kernel.
+    ///
+    /// The returned envelope always includes the (possibly unchanged) journal
+    /// JSON, an optional result, and an optional stable error code.
+    pub fn outbox_apply_json(
+        &self,
+        journal_json: String,
+        command_json: String,
+        now_iso: String,
+    ) -> String {
+        mizar_session::apply_json(&journal_json, &command_json, &now_iso)
+    }
+
+    /// Flatten raw session records into `ConversationItem` JSON.
+    pub fn conversation_items_json(&self, records_json: String) -> Result<String, FfiError> {
+        mizar_store::conversation_items_json(&records_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Group a `SessionMessagesResult` JSON object's records into turns JSON.
+    pub fn conversation_turns_json(&self, result_json: String) -> Result<String, FfiError> {
+        mizar_store::conversation_turns_json(&result_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Merge two conversation item lists, fresh winning on duplicate ids.
+    pub fn merge_conversations_json(
+        &self,
+        cached_items_json: String,
+        fresh_items_json: String,
+    ) -> Result<String, FfiError> {
+        mizar_store::merge_conversations_json(&cached_items_json, &fresh_items_json)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Merge conversation turns by id, collapse continuations and repair chains.
+    pub fn merge_turns_json(
+        &self,
+        cached_turns_json: String,
+        fresh_turns_json: String,
+        preserving_known_items: bool,
+    ) -> Result<String, FfiError> {
+        mizar_store::merge_turns_json(
+            &cached_turns_json,
+            &fresh_turns_json,
+            preserving_known_items,
+        )
+        .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Merge items where the cached copy wins on duplicate ids.
+    pub fn merge_unknown_echo_json(
+        &self,
+        cached_items_json: String,
+        fresh_items_json: String,
+    ) -> Result<String, FfiError> {
+        mizar_store::merge_unknown_echo_json(&cached_items_json, &fresh_items_json)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Detect the first running turn superseded by a later turn.
+    pub fn stale_running_turn_json(&self, turns_json: String) -> Result<String, FfiError> {
+        mizar_store::stale_running_turn_json(&turns_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Settle every stale running turn at the next turn's start.
+    pub fn settling_stale_runs_json(&self, turns_json: String) -> Result<String, FfiError> {
+        mizar_store::settling_stale_runs_json(&turns_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Settle running turns when the host confirms the session stopped.
+    pub fn settling_confirmed_runs_json(
+        &self,
+        turns_json: String,
+        end_reference_seconds: f64,
+    ) -> Result<String, FfiError> {
+        mizar_store::settling_confirmed_runs_json(&turns_json, end_reference_seconds)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Reattach page-edge prompts to the turn they started.
+    pub fn reclaim_stranded_prompts_json(&self, turns_json: String) -> Result<String, FfiError> {
+        mizar_store::reclaim_stranded_prompts_json(&turns_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Fold prompt-less continuation turns into the turn above them.
+    pub fn collapse_continuations_json(&self, turns_json: String) -> Result<String, FfiError> {
+        mizar_store::collapse_continuations_json(&turns_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Give over-folded chains their own steps back when standalone copies exist.
+    pub fn repairing_overfolded_chains_json(&self, turns_json: String) -> Result<String, FfiError> {
+        mizar_store::repairing_overfolded_chains_json(&turns_json).map_err(|_| FfiError::BadPayload)
+    }
 }
 
 /// File name and directory split for a git path.

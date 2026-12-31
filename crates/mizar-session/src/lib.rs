@@ -6,6 +6,7 @@
 mod directory;
 mod files;
 mod history;
+mod outbox;
 mod path;
 mod preview;
 
@@ -23,5 +24,6 @@ pub use history::{
     history_is_current, needs_seq_precision_repair, CachedHistory, MessagesCursor,
     SEQ_PRECISION_LIMIT,
 };
+pub use outbox::{apply_json, restore_json};
 pub use path::normalize_path;
 pub use preview::{PreviewHistory, PreviewHistoryItem, PreviewTarget, PREVIEW_HISTORY_LIMIT};

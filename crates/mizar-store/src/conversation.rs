@@ -240,7 +240,7 @@ fn encode_conversation(conversation: &CachedConversation) -> Result<JsonValue, S
     Ok(object.finish())
 }
 
-fn decode_item(value: &JsonValue) -> Result<ConversationItem, StoreError> {
+pub(crate) fn decode_item(value: &JsonValue) -> Result<ConversationItem, StoreError> {
     let map = expect_object(value, "items")?;
     let id = req_str(map, "id")?;
     let at = req_date(map, "at")?;
@@ -273,11 +273,11 @@ fn decode_item(value: &JsonValue) -> Result<ConversationItem, StoreError> {
     }
 }
 
-fn encode_items(items: &[ConversationItem]) -> Result<Vec<JsonValue>, StoreError> {
+pub(crate) fn encode_items(items: &[ConversationItem]) -> Result<Vec<JsonValue>, StoreError> {
     items.iter().map(encode_item).collect()
 }
 
-fn encode_item(item: &ConversationItem) -> Result<JsonValue, StoreError> {
+pub(crate) fn encode_item(item: &ConversationItem) -> Result<JsonValue, StoreError> {
     let mut object = ObjectBuilder::new();
     match item {
         ConversationItem::Message { id, role, text, at } => {
@@ -311,7 +311,7 @@ fn role_kind(role: &MessageRole) -> &str {
     }
 }
 
-fn decode_turn(value: &JsonValue) -> Result<ConversationTurn, StoreError> {
+pub(crate) fn decode_turn(value: &JsonValue) -> Result<ConversationTurn, StoreError> {
     let map = expect_object(value, "turns")?;
     Ok(ConversationTurn {
         turn: opt_i64(map, "turn")?,
@@ -355,11 +355,11 @@ fn decode_file(value: &JsonValue) -> Result<DeliveredFile, StoreError> {
     })
 }
 
-fn encode_turns(turns: &[ConversationTurn]) -> Result<Vec<JsonValue>, StoreError> {
+pub(crate) fn encode_turns(turns: &[ConversationTurn]) -> Result<Vec<JsonValue>, StoreError> {
     turns.iter().map(encode_turn).collect()
 }
 
-fn encode_turn(turn: &ConversationTurn) -> Result<JsonValue, StoreError> {
+pub(crate) fn encode_turn(turn: &ConversationTurn) -> Result<JsonValue, StoreError> {
     let mut object = ObjectBuilder::new();
     object.optional("turn", turn.turn.map(json_i64));
     object.optional("lastTurn", turn.last_turn.map(json_i64));
