@@ -138,7 +138,7 @@ fn event_to_json(event: &NarrativeEvent) -> String {
     JsonValue::Object(object).to_json()
 }
 
-fn event_from_json(text: &str) -> Option<NarrativeEvent> {
+pub(crate) fn event_from_json(text: &str) -> Option<NarrativeEvent> {
     let root = parse_json(text).ok()?;
     let JsonValue::Object(object) = root else {
         return None;

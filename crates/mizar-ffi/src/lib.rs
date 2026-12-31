@@ -9,19 +9,23 @@
 
 mod bridge;
 mod client_rules;
+mod content_revision;
 mod directory;
 mod directory_core;
 mod files;
 mod frame;
+mod link_watchdog;
 mod mizar_net;
 mod mizar_net_core;
 mod narrative;
+pub mod narrative_store;
 mod notice;
 mod overlay;
 mod pairing;
 mod poll;
 mod presence;
 mod preview;
+mod prompt_queue;
 mod route;
 mod stash;
 mod store;
@@ -32,11 +36,13 @@ pub use client_rules::{
     AccountDevicePayloadInfo, AccountErrorInfo, AttachmentKindInfo, AttachmentRefInfo,
     MizarErrorInfo, PairingRouteInfo, UploadCallInfo, UploadCore, UploadStepInfo,
 };
+pub use content_revision::ContentRevisionSyncCore;
 pub use directory_core::{
     CatalogRequestInfo, DirectoryDecisionInfo, DirectorySnapshotInfo, SessionDirectoryCore,
 };
 pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
+pub use link_watchdog::{LinkWatchdogCore, WatchdogDecision};
 pub use mizar_net::{
     AcksInfo, CloseInfo, DataPacketInfo, HandshakeInfo, IdentityInfo, MizarNetIdentityCore,
     MizarNetTicketInfo, NatpmpDecodeInfo, PacketHeaderInfo, ParsedHello, SessionKeysInfo,
@@ -48,11 +54,13 @@ pub use mizar_net_core::{
     PunchSessionCore, PunchSessionOpenInfo,
 };
 pub use narrative::NarrativeTurnRef;
+pub use narrative_store::{NarrativeMutationInfo, NarrativeStoreCore};
 pub use notice::NoticeKind;
 pub use pairing::PairingTargetInfo;
 pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
 pub use presence::HostEnginePresenceCore;
 pub use preview::PreviewHistoryCore;
+pub use prompt_queue::PromptQueueCore;
 pub use route::RouteEndpoint;
 pub use stash::{StashCredentialsInfo, StashPulledEnvelopeInfo};
 pub use store::SentMediaIndex;

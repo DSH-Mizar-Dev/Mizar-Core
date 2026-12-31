@@ -9,6 +9,7 @@ mod history;
 mod outbox;
 mod path;
 mod preview;
+mod prompt_queue;
 
 pub use directory::{
     applying_catalog, applying_legacy_list, archiving, decode_catalog, decode_index, decode_rows,
@@ -27,3 +28,6 @@ pub use history::{
 pub use outbox::{apply_json, restore_json};
 pub use path::normalize_path;
 pub use preview::{PreviewHistory, PreviewHistoryItem, PreviewTarget, PREVIEW_HISTORY_LIMIT};
+pub use prompt_queue::{
+    PromptMode, PromptQueueCore, HELD_DELIVERY_ATTEMPTS, HELD_DELIVERY_RETRY_DELAYS_MS,
+};

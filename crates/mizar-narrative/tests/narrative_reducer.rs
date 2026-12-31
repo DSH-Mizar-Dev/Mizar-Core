@@ -7,8 +7,8 @@ use mizar_narrative::{
     parse_json, AssistantContentEntry, ConversationTurn, DelegationProvenance, DelegationTarget,
     NarrativeAction, NarrativeActionKind, NarrativeActionStatus, NarrativeAnswerEvent,
     NarrativeEvent, NarrativeFlow, NarrativePhase, NarrativeReducer, NarrativeState,
-    NarrativeStore, NarrativeTurnLayout, NarrativeTurnLayoutItem, NarrativeTurnRole,
-    NarrativeTurnRow, NarrativeUpdateEvent, SessionNarrativeSnapshot, TurnLayoutInput,
+    NarrativeTurnLayout, NarrativeTurnLayoutItem, NarrativeTurnRole, NarrativeTurnRow,
+    NarrativeUpdateEvent, SessionNarrativeSnapshot, SessionNarrativeStore, TurnLayoutInput,
     TurnNarrativeSegment,
 };
 
@@ -124,7 +124,7 @@ fn segment_and_answer_decode() {
 
 #[test]
 fn answer_appends_then_replaces() {
-    let mut store = NarrativeStore::new("s");
+    let mut store = SessionNarrativeStore::new("s");
     let value = parse_json(
         r#"{"sessionId":"s","segmentId":"seg","delta":"已","full":false,"final":false}"#,
     )
@@ -309,7 +309,7 @@ fn coalesce_leaves_server_groups_and_uses_english_verbs() {
 
 #[test]
 fn revision_and_wake() {
-    let mut store = NarrativeStore::new("s");
+    let mut store = SessionNarrativeStore::new("s");
     let done = segment(
         "same",
         NarrativePhase::Completed,
@@ -1020,7 +1020,7 @@ fn segment_precedes_same_seq_message() {
 
 #[test]
 fn update_replaces_segment() {
-    let mut store = NarrativeStore::new("session");
+    let mut store = SessionNarrativeStore::new("session");
     store.apply(NarrativeEvent::Update(update(
         "session",
         1,
@@ -1143,7 +1143,7 @@ fn lower_revision_is_ignored() {
 
 #[test]
 fn dropped_link_marks_only_the_live_row_interrupted() {
-    let mut store = NarrativeStore::new("session");
+    let mut store = SessionNarrativeStore::new("session");
     store.apply(NarrativeEvent::Update(update(
         "session",
         1,

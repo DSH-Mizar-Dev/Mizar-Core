@@ -10,6 +10,7 @@
 mod codec;
 mod flow;
 mod models;
+mod narrative_store;
 mod reducer;
 mod turn_stream;
 
@@ -26,5 +27,10 @@ pub use models::{
     NarrativePhase, NarrativeState, NarrativeThinking, NarrativeUpdateEvent,
     SessionNarrativeSnapshot, TurnNarrativeSegment,
 };
-pub use reducer::{NarrativeReducer, NarrativeStore};
+pub use narrative_store::{
+    dropping_oldest_local_pending, is_local_pending, restoring_uncovered_locals,
+    NarrativeAbsorbResult, NarrativeStore, LOCAL_PENDING_COVER_SLACK_MS, LOCAL_PENDING_PREFIX,
+    OPTIMISTIC_FOCUS,
+};
+pub use reducer::{NarrativeReducer, NarrativeStore as SessionNarrativeStore};
 pub use turn_stream::{StreamBlock, StreamBlockKind, StreamReplay, StreamReplayEntry, TurnStream};

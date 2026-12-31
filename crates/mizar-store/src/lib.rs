@@ -5,6 +5,7 @@
 //! including OpenCode `seq` values above `2^53`. Readers do not delete or
 //! rewrite unrelated files.
 
+mod content_revision;
 mod conversation;
 mod conversation_merge;
 mod date;
@@ -19,6 +20,11 @@ mod sha256;
 mod stash;
 mod stats;
 
+pub use content_revision::{
+    literal_revision, page_verdict, source_revisions_match, verified_content_revision,
+    ContentRevisionCompletion, ContentRevisionSyncCore, ContentRevisionSyncKey,
+    PageRevisionVerdict, SessionDirectoryIdentity, CONTENT_REVISION_SYNC_CONCURRENCY,
+};
 pub use conversation::{
     conversation_file_path, load_conversation, store_conversation, CachedConversation,
     ConversationItem, ConversationTurn, DeliveredFile, MessageRole, TurnTokenUsage,
