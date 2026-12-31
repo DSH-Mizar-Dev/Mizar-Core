@@ -2889,7 +2889,18 @@ impl CoreHandle {
         let Some(link) = slot.as_mut() else {
             return;
         };
+        let was_failed = link.connection.failure().is_some();
         link.connection.receive_text(text);
+        // An error frame the host sends before the welcome fails the handshake
+        // inside `receive_text`. Surface it as `LinkFailed` on this poll so the
+        // shell keeps the code (for example `DEVICE_REVOKED`) instead of only
+        // seeing the socket close right afterwards.
+        if !was_failed {
+            if let Some(error) = link.connection.failure() {
+                let event = failed_event(error);
+                lock(&self.pending).push(event);
+            }
+        }
         self.observe_phase(link);
     }
 
@@ -3588,6 +3599,34 @@ mod tests {
 
         core.dispatch(direct("127.0.0.1:19390")).unwrap();
         assert_eq!(core.poll(66), Vec::<ShellEvent>::new());
+    }
+
+    #[test]
+    fn an_async_error_frame_before_welcome_becomes_link_failed() {
+        let core = CoreHandle::new();
+        core.dispatch(direct("127.0.0.1:19390")).unwrap();
+        let dialed = core.poll(0);
+        assert!(dialed
+            .iter()
+            .any(|event| matches!(event, ShellEvent::Dial { .. })));
+        core.dispatch(Command::SocketText {
+            text: concat!(
+                r#"{"v":1,"type":"error","code":"DEVICE_REVOKED","#,
+                r#""message":"this device is not paired, or was revoked","retryable":false}"#
+            )
+            .to_string(),
+        })
+        .unwrap();
+        let events = core.poll(1);
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                ShellEvent::LinkFailed { code, message }
+                    if code == "DEVICE_REVOKED" && message.contains("not paired")
+            )),
+            "expected the host error frame to surface as LinkFailed, got {events:?}"
+        );
+        assert!(core.welcome_json().is_empty());
     }
 
     #[test]
