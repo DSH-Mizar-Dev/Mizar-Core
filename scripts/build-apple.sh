@@ -1,6 +1,10 @@
 #!/bin/bash
 # Build MizarCore.xcframework and the Swift bindings.
 # Live Activity extensions must not link the result.
+#
+#   scripts/build-apple.sh [out]        full five-slice release build (committed)
+#   scripts/build-apple.sh --dev [out]  fast local build: Apple Silicon host +
+#                                       iOS simulator only, debug profile
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,53 +23,78 @@ if [ "${1:-}" = "--stamp" ]; then
     exit 0
 fi
 
-out="${1:-"$root/artifacts/apple"}"
-target_dir="${CARGO_TARGET_DIR:-/tmp/mizar-apple}"
+dev=0
+if [ "${1:-}" = "--dev" ]; then
+    dev=1
+    shift
+fi
+if [ "$dev" = "1" ]; then
+    out="${1:-"$root/artifacts/apple-dev"}"
+    target_dir="${CARGO_TARGET_DIR:-/tmp/mizar-apple-dev}"
+    profile="dev"
+    profile_dir="debug"
+    release_arg=""
+    triples=(aarch64-apple-darwin aarch64-apple-ios-sim)
+else
+    out="${1:-"$root/artifacts/apple"}"
+    target_dir="${CARGO_TARGET_DIR:-/tmp/mizar-apple}"
+    profile="release"
+    profile_dir="release"
+    release_arg="--release"
+    triples=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin)
+fi
 
-cargo build -p mizar-ffi --release --target-dir "$target_dir"
-cargo build -p mizar-ffi --features bindgen --bin uniffi-bindgen --release --target-dir "$target_dir"
+cargo build -p mizar-ffi $release_arg --target-dir "$target_dir"
+cargo build -p mizar-ffi --features bindgen --bin uniffi-bindgen $release_arg --target-dir "$target_dir"
 
 bindings="$out/bindings"
 headers="$out/headers"
 rm -rf "$bindings" "$headers" "$out/MizarCore.xcframework"
 mkdir -p "$bindings" "$headers"
 
-"$target_dir/release/uniffi-bindgen" generate \
+"$target_dir/$profile_dir/uniffi-bindgen" generate \
     --library \
     --language swift \
     --out-dir "$bindings" \
     --no-format \
-    "$target_dir/release/libmizar_ffi.dylib"
+    "$target_dir/$profile_dir/libmizar_ffi.dylib"
 
 cp "$bindings/"*.h "$headers/"
 modulemap="$(find "$bindings" -name '*.modulemap' -print -quit)"
 cp "$modulemap" "$headers/module.modulemap"
 
-for triple in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin; do
-    cargo build -p mizar-ffi --release --target "$triple" --target-dir "$target_dir"
+for triple in "${triples[@]}"; do
+    cargo build -p mizar-ffi $release_arg --target "$triple" --target-dir "$target_dir"
 done
 
-mkdir -p "$out/sim" "$out/macos"
-lipo -create \
-    "$target_dir/aarch64-apple-ios-sim/release/libmizar_ffi.a" \
-    "$target_dir/x86_64-apple-ios/release/libmizar_ffi.a" \
-    -output "$out/sim/libmizar_ffi.a"
-lipo -create \
-    "$target_dir/aarch64-apple-darwin/release/libmizar_ffi.a" \
-    "$target_dir/x86_64-apple-darwin/release/libmizar_ffi.a" \
-    -output "$out/macos/libmizar_ffi.a"
+if [ "$dev" = "1" ]; then
+    xcodebuild -create-xcframework \
+        -library "$target_dir/aarch64-apple-ios-sim/debug/libmizar_ffi.a" -headers "$headers" \
+        -library "$target_dir/aarch64-apple-darwin/debug/libmizar_ffi.a" -headers "$headers" \
+        -output "$out/MizarCore.xcframework"
+else
+    mkdir -p "$out/sim" "$out/macos"
+    lipo -create \
+        "$target_dir/aarch64-apple-ios-sim/release/libmizar_ffi.a" \
+        "$target_dir/x86_64-apple-ios/release/libmizar_ffi.a" \
+        -output "$out/sim/libmizar_ffi.a"
+    lipo -create \
+        "$target_dir/aarch64-apple-darwin/release/libmizar_ffi.a" \
+        "$target_dir/x86_64-apple-darwin/release/libmizar_ffi.a" \
+        -output "$out/macos/libmizar_ffi.a"
 
-xcodebuild -create-xcframework \
-    -library "$target_dir/aarch64-apple-ios/release/libmizar_ffi.a" -headers "$headers" \
-    -library "$out/sim/libmizar_ffi.a" -headers "$headers" \
-    -library "$out/macos/libmizar_ffi.a" -headers "$headers" \
-    -output "$out/MizarCore.xcframework"
+    xcodebuild -create-xcframework \
+        -library "$target_dir/aarch64-apple-ios/release/libmizar_ffi.a" -headers "$headers" \
+        -library "$out/sim/libmizar_ffi.a" -headers "$headers" \
+        -library "$out/macos/libmizar_ffi.a" -headers "$headers" \
+        -output "$out/MizarCore.xcframework"
+fi
 
 {
     printf 'source %s\n' "$(source_stamp)"
     printf 'commit %s\n' "$(git rev-parse HEAD)"
 } >"$out/stamp.txt"
 
-echo "wrote $out/MizarCore.xcframework"
+echo "wrote $out/MizarCore.xcframework ($profile: ${triples[*]})"
 echo "wrote $bindings"
 echo "wrote $out/stamp.txt"
