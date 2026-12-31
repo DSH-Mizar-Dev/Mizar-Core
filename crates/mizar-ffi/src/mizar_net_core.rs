@@ -619,7 +619,11 @@ impl PunchSessionCore {
     }
 
     /// Tell the peer and drop queued messages.
-    pub fn close(&self) {
+    ///
+    /// Named `close_session` rather than `close` because UniFFI's Kotlin
+    /// binding also emits an `AutoCloseable.close()` for every exported
+    /// object, which otherwise produces two clashing JVM overloads.
+    pub fn close_session(&self) {
         lock(&self.inner).close();
     }
 
@@ -979,7 +983,7 @@ mod tests {
         deliver(&acceptor, &dialer, 40);
         assert_eq!(dialer.pop_message(), Some(b"back".to_vec()));
 
-        dialer.close();
+        dialer.close_session();
         assert!(dialer.is_closed());
         assert_eq!(dialer.send(b"nope".to_vec(), 50), Err(FfiError::BadPayload));
         deliver(&dialer, &acceptor, 50);
