@@ -232,6 +232,12 @@ impl State {
         );
         self.catalog_cursor = index.catalog_cursor.clone();
         self.updated_at = Some(index.updated_at);
+        for row in self.host_rows.iter().chain(self.historical_rows.iter()) {
+            if let Some(title) = row.title.as_deref().filter(|title| !title.is_empty()) {
+                self.titles
+                    .insert(row.session_id.clone(), title.to_string());
+            }
+        }
         for (key, value) in &index.titles {
             self.titles.insert(key.clone(), value.clone());
         }
@@ -663,5 +669,111 @@ impl SessionDirectoryCore {
 impl Default for SessionDirectoryCore {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn row(id: &str, updated_at: f64, title: Option<&str>) -> Value {
+        let mut row = json!({
+            "sessionId": id,
+            "updatedAt": updated_at,
+            "running": false,
+            "blank": false,
+            "agentAvailable": true,
+        });
+        if let Some(title) = title {
+            row["title"] = json!(title);
+        }
+        row
+    }
+
+    #[test]
+    fn catalog_transaction_owns_cursor_rows_titles_and_scope_ordering() {
+        let core = SessionDirectoryCore::new();
+        core.set_scope(Some("dsh".into()), None);
+        let request = core.begin_request("scope-1".into(), "host-1".into());
+        assert_eq!(request.baseline_cursor, None);
+        let result = json!({
+            "cursor": "sc1.new.1",
+            "complete": true,
+            "reset": true,
+            "items": [row("dsh:a", 20.0, Some("Alpha"))],
+            "workspaceItems": [],
+            "retiredSessionIds": [],
+            "removedWorkspaceIds": [],
+        });
+        let decision = core.prepare_catalog(
+            request.request_id,
+            Some("scope-1".into()),
+            result.to_string(),
+            true,
+            -978305200.0,
+        );
+        assert!(decision.grant);
+        let snapshot = core
+            .commit_prepared(request.request_id, Some("scope-1".into()))
+            .expect("committed");
+        assert_eq!(snapshot.catalog_cursor.as_deref(), Some("sc1.new.1"));
+        assert!(snapshot.sessions_known);
+        let rows: Vec<SessionRow> = serde_json::from_str(&snapshot.host_rows_json).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title.as_deref(), Some("Alpha"));
+        let titles: BTreeMap<String, String> = serde_json::from_str(&snapshot.titles_json).unwrap();
+        assert_eq!(titles.get("dsh:a").map(String::as_str), Some("Alpha"));
+
+        // A stale scope key is refused and cannot publish.
+        let stale = core.begin_request("scope-2".into(), "host-1".into());
+        let refused = core.prepare_catalog(
+            stale.request_id,
+            Some("scope-other".into()),
+            result.to_string(),
+            true,
+            -978305200.0,
+        );
+        assert!(!refused.grant);
+        assert!(core
+            .commit_prepared(stale.request_id, Some("scope-other".into()))
+            .is_none());
+    }
+
+    #[test]
+    fn overlay_adds_rows_without_overwriting_host_titles_and_running_updates_publish() {
+        let core = SessionDirectoryCore::new();
+        core.set_scope(None, None);
+        let index = json!({
+            "hostId": "host-1",
+            "sessions": [row("s1", 10.0, Some("Host"))],
+            "titles": {},
+            "updatedAt": -978306200.0,
+        });
+        let snapshot = core.adopt_index(index.to_string(), -978305200.0).unwrap();
+        assert!(snapshot.host_rows_json.contains("Host"));
+        let overlay = json!([{
+            "sessionId": "s2",
+            "updatedAt": 20.0,
+            "title": "Overlay",
+            "storedAt": 5.0
+        }]);
+        let snapshot = core.set_overlay(overlay.to_string(), true).unwrap();
+        let sessions: Vec<SessionRow> = serde_json::from_str(&snapshot.sessions_json).unwrap();
+        let ids: Vec<&str> = sessions.iter().map(|row| row.session_id.as_str()).collect();
+        assert_eq!(ids, ["s2", "s1"]);
+        assert!(snapshot.has_stored_index);
+        assert!(snapshot.sessions_known);
+        // Overlay titles never leak into the persisted index.
+        let index_json = core
+            .current_index_json("host-1".into(), -978305200.0)
+            .unwrap();
+        let index: SessionIndex = serde_json::from_str(&index_json).unwrap();
+        assert!(!index.titles.contains_key("s2"));
+
+        let snapshot = core.set_running("s1".into(), true).unwrap();
+        let rows: Vec<SessionRow> = serde_json::from_str(&snapshot.sessions_json).unwrap();
+        let s1 = rows.iter().find(|row| row.session_id == "s1").unwrap();
+        assert!(s1.running);
     }
 }
