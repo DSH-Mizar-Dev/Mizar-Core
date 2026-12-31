@@ -15,6 +15,7 @@ mod json;
 mod port_map;
 mod punch;
 mod signal;
+mod stash;
 mod state;
 mod state_frame;
 mod stun;
@@ -50,6 +51,11 @@ pub use punch::{
 pub use signal::{
     decode_signal, encode_signal, sort_by_priority, Candidate, CandidateKind, Signal, SignalError,
     SignalHello,
+};
+pub use stash::{
+    ack_body_json, envelope_aad, open_envelope, parse_pull_response, room_from_relay_base_url,
+    seal_envelope, sha256_hex, PulledEnvelope, StashCredentials, StashError, STASH_CRED_PREFIX,
+    STASH_ENVELOPE_VERSION, STASH_HEADER_BYTES, STASH_KEY_INFO, STASH_NONCE_BYTES, STASH_TAG_BYTES,
 };
 pub use state::{SessionState, StateKind, Tone};
 pub use state_frame::{

@@ -22,6 +22,7 @@ mod poll;
 mod presence;
 mod preview;
 mod route;
+mod stash;
 mod store;
 mod text;
 mod tier;
@@ -48,6 +49,7 @@ pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
 pub use presence::HostEnginePresenceCore;
 pub use preview::PreviewHistoryCore;
 pub use route::RouteEndpoint;
+pub use stash::{StashCredentialsInfo, StashPulledEnvelopeInfo};
 pub use store::SentMediaIndex;
 pub use tier::RelayTierCore;
 
@@ -384,6 +386,16 @@ pub enum FfiError {
     /// `begin_call` was given payload text that is not JSON.
     #[error("the payload is not json")]
     BadPayload,
+    /// A stash envelope is shorter than its header and tag, or its seal nonce
+    /// is not twelve bytes.
+    #[error("the stash envelope is malformed")]
+    StashMalformedEnvelope,
+    /// A stash envelope carries a version byte this build does not understand.
+    #[error("unsupported stash envelope version")]
+    StashUnsupportedVersion,
+    /// A stash envelope failed ChaCha20-Poly1305 authentication.
+    #[error("stash envelope authentication failed")]
+    StashAuthenticationFailed,
 }
 
 /// A request the shell asked the pump to send.
@@ -922,6 +934,87 @@ impl CoreHandle {
         let mut fields = std::collections::BTreeMap::new();
         fields.insert("url".to_string(), json_string(&url));
         JsonValue::Object(fields).to_json()
+    }
+
+    /// Offline stash credentials derived from a pairing token and room.
+    ///
+    /// Empty token or room yields none. HKDF runs over `SHA-256(token)` hex.
+    pub fn stash_credentials(
+        &self,
+        device_token: String,
+        room: String,
+    ) -> Option<StashCredentialsInfo> {
+        stash::credentials(&device_token, &room)
+    }
+
+    /// Offline stash credentials derived from a relay base URL and token.
+    pub fn stash_credentials_from_relay_base_url(
+        &self,
+        relay_base_url: String,
+        device_token: String,
+    ) -> Option<StashCredentialsInfo> {
+        stash::credentials_from_relay_base_url(&relay_base_url, &device_token)
+    }
+
+    /// The room at the end of a relay base URL.
+    pub fn stash_room_from_relay_base_url(&self, relay_base_url: String) -> Option<String> {
+        stash::room_from_url(&relay_base_url)
+    }
+
+    /// SHA-256 as 64 lowercase hex characters.
+    pub fn stash_sha256_hex(&self, text: String) -> String {
+        stash::hash_hex(&text)
+    }
+
+    /// The AAD binding one offline stash envelope.
+    pub fn stash_envelope_aad(
+        &self,
+        room: String,
+        host_id: String,
+        device_id: String,
+        bundle_id: String,
+        created_at: i64,
+    ) -> String {
+        stash::aad(&room, &host_id, &device_id, &bundle_id, created_at)
+    }
+
+    /// Seal one plaintext into a version-1 stash envelope.
+    ///
+    /// `key` must be 32 bytes and `nonce` must be 12 bytes. The header reserves
+    /// a zero byte after the version.
+    pub fn stash_envelope_seal(
+        &self,
+        plaintext: Vec<u8>,
+        key: Vec<u8>,
+        nonce: Vec<u8>,
+        aad: String,
+    ) -> Result<Vec<u8>, FfiError> {
+        stash::seal(&plaintext, &key, &nonce, &aad)
+    }
+
+    /// Open one stash envelope. Unknown versions and failed authentication are
+    /// distinct errors.
+    pub fn stash_envelope_open(
+        &self,
+        envelope: Vec<u8>,
+        key: Vec<u8>,
+        aad: String,
+    ) -> Result<Vec<u8>, FfiError> {
+        stash::open(&envelope, &key, &aad)
+    }
+
+    /// Decode a relay stash pull response. Entries without an envelope are
+    /// skipped; any other contract break is `BadPayload`.
+    pub fn stash_parse_pull_response(
+        &self,
+        json: String,
+    ) -> Result<Vec<StashPulledEnvelopeInfo>, FfiError> {
+        stash::parse_pull(&json)
+    }
+
+    /// The relay ACK JSON body for bundle ids.
+    pub fn stash_ack_body_json(&self, bundle_ids: Vec<String>) -> String {
+        stash::ack_body(&bundle_ids)
     }
 
     /// The `account.balance` object.
