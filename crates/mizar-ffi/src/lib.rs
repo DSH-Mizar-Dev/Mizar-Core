@@ -25,7 +25,10 @@ mod tier;
 
 pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
-pub use mizar_net::{IdentityInfo, MizarNetIdentityCore, MizarNetTicketInfo, StunMappedAddress};
+pub use mizar_net::{
+    AcksInfo, CloseInfo, DataPacketInfo, HandshakeInfo, IdentityInfo, MizarNetIdentityCore,
+    MizarNetTicketInfo, PacketHeaderInfo, ParsedHello, StunMappedAddress,
+};
 pub use narrative::NarrativeTurnRef;
 pub use notice::NoticeKind;
 pub use pairing::PairingTargetInfo;
@@ -1924,6 +1927,100 @@ impl CoreHandle {
         endpoint_id: String,
     ) -> bool {
         mizar_net::identity_verify(&signature, &message, &endpoint_id)
+    }
+
+    /// Build one `MZP1` header.
+    pub fn mizar_net_packet_header(
+        &self,
+        kind: u8,
+        connection_id: u64,
+        payload_length: u32,
+    ) -> Result<Vec<u8>, FfiError> {
+        mizar_net::punch_header(kind, connection_id, payload_length)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Parse one `MZP1` header.
+    pub fn mizar_net_parse_header(&self, data: Vec<u8>) -> Option<PacketHeaderInfo> {
+        mizar_net::punch_parse_header(&data)
+    }
+
+    /// Canonical hello signing bytes.
+    pub fn mizar_net_handshake_message(
+        &self,
+        kind: u8,
+        connection_id: u64,
+        ephemeral_public_key: Vec<u8>,
+        endpoint_id: String,
+    ) -> Result<Vec<u8>, FfiError> {
+        mizar_net::punch_handshake_message(kind, connection_id, &ephemeral_public_key, &endpoint_id)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Build a client/server hello packet.
+    pub fn mizar_net_hello(
+        &self,
+        kind: u8,
+        connection_id: u64,
+        endpoint_id: String,
+        ephemeral_public_key: Vec<u8>,
+        signature: Vec<u8>,
+    ) -> Result<Vec<u8>, FfiError> {
+        mizar_net::punch_hello(
+            kind,
+            connection_id,
+            &endpoint_id,
+            &ephemeral_public_key,
+            &signature,
+        )
+        .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Parse a client/server hello packet.
+    pub fn mizar_net_parse_hello(&self, data: Vec<u8>) -> Option<ParsedHello> {
+        mizar_net::punch_parse_hello(&data)
+    }
+
+    /// Build a data packet.
+    pub fn mizar_net_data_packet(
+        &self,
+        connection_id: u64,
+        packet_number: u32,
+        acks: Vec<u32>,
+        message_length: u32,
+        sealed: Vec<u8>,
+    ) -> Vec<u8> {
+        mizar_net::punch_data(connection_id, packet_number, &acks, message_length, &sealed)
+    }
+
+    /// Parse a data packet.
+    pub fn mizar_net_parse_data(&self, data: Vec<u8>) -> Option<DataPacketInfo> {
+        mizar_net::punch_parse_data(&data)
+    }
+
+    /// Build an ack packet.
+    pub fn mizar_net_ack_packet(&self, connection_id: u64, acks: Vec<u32>) -> Vec<u8> {
+        mizar_net::punch_ack(connection_id, &acks)
+    }
+
+    /// Parse an ack packet.
+    pub fn mizar_net_parse_acks(&self, data: Vec<u8>) -> Option<AcksInfo> {
+        mizar_net::punch_parse_acks(&data)
+    }
+
+    /// Build a keepalive packet.
+    pub fn mizar_net_keepalive(&self, connection_id: u64) -> Vec<u8> {
+        mizar_net::punch_keepalive(connection_id)
+    }
+
+    /// Build a close packet.
+    pub fn mizar_net_close_packet(&self, connection_id: u64, reason: String) -> Vec<u8> {
+        mizar_net::punch_close(connection_id, &reason)
+    }
+
+    /// Parse a close packet.
+    pub fn mizar_net_parse_close(&self, data: Vec<u8>) -> Option<CloseInfo> {
+        mizar_net::punch_parse_close(&data)
     }
 }
 

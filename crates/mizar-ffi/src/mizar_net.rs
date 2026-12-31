@@ -1,8 +1,10 @@
 //! STUN and dial-ticket codecs for the phone shells.
 
 use mizar_protocol::{
-    binding_request, looks_like_stun, parse_binding_response, transaction_id, Identity,
-    MappedAddress, Purpose, Ticket,
+    ack_packet, binding_request, close_packet, data_packet, handshake_message, header, hello,
+    keepalive, looks_like_stun, parse_acks, parse_binding_response, parse_close, parse_data,
+    parse_header, parse_hello, transaction_id, Identity, MappedAddress, PacketType, Purpose,
+    Ticket,
 };
 
 use crate::FfiError;
@@ -170,6 +172,182 @@ impl MizarNetIdentityCore {
 
 fn sha256_seed(data: &[u8]) -> [u8; 32] {
     mizar_protocol::sha256(data)
+}
+
+fn packet_type(kind: u8) -> Result<PacketType, ()> {
+    match kind {
+        1 => Ok(PacketType::ClientHello),
+        2 => Ok(PacketType::ServerHello),
+        3 => Ok(PacketType::Data),
+        4 => Ok(PacketType::Keepalive),
+        5 => Ok(PacketType::Close),
+        6 => Ok(PacketType::Ack),
+        _ => Err(()),
+    }
+}
+
+fn packet_type_byte(kind: PacketType) -> u8 {
+    kind as u8
+}
+
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct PacketHeaderInfo {
+    pub kind: u8,
+    pub connection_id: u64,
+    pub payload_length: u32,
+}
+
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct HandshakeInfo {
+    pub endpoint_id: String,
+    pub ephemeral_public_key: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct ParsedHello {
+    pub header: PacketHeaderInfo,
+    pub handshake: HandshakeInfo,
+}
+
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct DataPacketInfo {
+    pub connection_id: u64,
+    pub packet_number: u32,
+    pub acks: Vec<u32>,
+    pub message_length: u32,
+    pub sealed: Vec<u8>,
+    pub authenticated: Vec<u8>,
+}
+
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct AcksInfo {
+    pub connection_id: u64,
+    pub acks: Vec<u32>,
+}
+
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct CloseInfo {
+    pub connection_id: u64,
+    pub reason: String,
+}
+
+fn header_info(header: mizar_protocol::PacketHeader) -> PacketHeaderInfo {
+    PacketHeaderInfo {
+        kind: packet_type_byte(header.kind),
+        connection_id: header.connection_id,
+        payload_length: header.payload_length as u32,
+    }
+}
+
+pub(crate) fn punch_header(
+    kind: u8,
+    connection_id: u64,
+    payload_length: u32,
+) -> Result<Vec<u8>, ()> {
+    Ok(header(
+        packet_type(kind)?,
+        connection_id,
+        payload_length as usize,
+    ))
+}
+
+pub(crate) fn punch_parse_header(data: &[u8]) -> Option<PacketHeaderInfo> {
+    parse_header(data).map(header_info)
+}
+
+pub(crate) fn punch_handshake_message(
+    kind: u8,
+    connection_id: u64,
+    ephemeral_public_key: &[u8],
+    endpoint_id: &str,
+) -> Result<Vec<u8>, ()> {
+    Ok(handshake_message(
+        packet_type(kind)?,
+        connection_id,
+        ephemeral_public_key,
+        endpoint_id,
+    ))
+}
+
+pub(crate) fn punch_hello(
+    kind: u8,
+    connection_id: u64,
+    endpoint_id: &str,
+    ephemeral_public_key: &[u8],
+    signature: &[u8],
+) -> Result<Vec<u8>, ()> {
+    Ok(hello(
+        packet_type(kind)?,
+        connection_id,
+        endpoint_id,
+        ephemeral_public_key,
+        signature,
+    ))
+}
+
+pub(crate) fn punch_parse_hello(data: &[u8]) -> Option<ParsedHello> {
+    parse_hello(data).map(|(header, handshake)| ParsedHello {
+        header: header_info(header),
+        handshake: HandshakeInfo {
+            endpoint_id: handshake.endpoint_id,
+            ephemeral_public_key: handshake.ephemeral_public_key,
+            signature: handshake.signature,
+        },
+    })
+}
+
+pub(crate) fn punch_data(
+    connection_id: u64,
+    packet_number: u32,
+    acks: &[u32],
+    message_length: u32,
+    sealed: &[u8],
+) -> Vec<u8> {
+    data_packet(
+        connection_id,
+        packet_number,
+        acks,
+        message_length as usize,
+        sealed,
+    )
+}
+
+pub(crate) fn punch_parse_data(data: &[u8]) -> Option<DataPacketInfo> {
+    parse_data(data).map(|packet| DataPacketInfo {
+        connection_id: packet.connection_id,
+        packet_number: packet.packet_number,
+        acks: packet.acks,
+        message_length: packet.message_length as u32,
+        sealed: packet.sealed,
+        authenticated: packet.authenticated,
+    })
+}
+
+pub(crate) fn punch_ack(connection_id: u64, acks: &[u32]) -> Vec<u8> {
+    ack_packet(connection_id, acks)
+}
+
+pub(crate) fn punch_parse_acks(data: &[u8]) -> Option<AcksInfo> {
+    parse_acks(data).map(|(connection_id, acks)| AcksInfo {
+        connection_id,
+        acks,
+    })
+}
+
+pub(crate) fn punch_keepalive(connection_id: u64) -> Vec<u8> {
+    keepalive(connection_id)
+}
+
+pub(crate) fn punch_close(connection_id: u64, reason: &str) -> Vec<u8> {
+    close_packet(connection_id, reason)
+}
+
+pub(crate) fn punch_parse_close(data: &[u8]) -> Option<CloseInfo> {
+    parse_close(data).map(|(connection_id, reason)| CloseInfo {
+        connection_id,
+        reason,
+    })
 }
 
 #[cfg(test)]
