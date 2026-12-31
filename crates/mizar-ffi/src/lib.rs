@@ -33,7 +33,7 @@ pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
 pub use mizar_net::{
     AcksInfo, CloseInfo, DataPacketInfo, HandshakeInfo, IdentityInfo, MizarNetIdentityCore,
-    MizarNetTicketInfo, PacketHeaderInfo, ParsedHello, StunMappedAddress,
+    MizarNetTicketInfo, PacketHeaderInfo, ParsedHello, SessionKeysInfo, StunMappedAddress,
 };
 pub use mizar_net_core::{
     CandidateInfo, CandidateKindInfo, DatagramInfo, DialOutcomeInfo, HostPortInfo, PortMappingInfo,
@@ -1938,6 +1938,63 @@ impl CoreHandle {
         endpoint_id: String,
     ) -> bool {
         mizar_net::identity_verify(&signature, &message, &endpoint_id)
+    }
+
+    /// Session salt bound to the two endpoint ids.
+    pub fn mizar_net_session_salt(
+        &self,
+        local_endpoint_id: String,
+        remote_endpoint_id: String,
+    ) -> Vec<u8> {
+        mizar_net::crypto_session_salt(&local_endpoint_id, &remote_endpoint_id)
+    }
+
+    /// Directional session keys derived from an X25519 shared secret.
+    pub fn mizar_net_session_keys(
+        &self,
+        shared_secret: Vec<u8>,
+        salt: Vec<u8>,
+        local_is_dialer: bool,
+    ) -> Result<SessionKeysInfo, FfiError> {
+        mizar_net::crypto_session_keys(&shared_secret, &salt, local_is_dialer)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// X25519 shared secret for a local secret and remote public key.
+    pub fn mizar_net_x25519_shared(
+        &self,
+        secret: Vec<u8>,
+        public_key: Vec<u8>,
+    ) -> Result<Vec<u8>, FfiError> {
+        mizar_net::crypto_x25519_shared(&secret, &public_key).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// X25519 public key for a 32-byte local secret.
+    pub fn mizar_net_x25519_public(&self, secret: Vec<u8>) -> Result<Vec<u8>, FfiError> {
+        mizar_net::crypto_x25519_public(&secret).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Seal one MizarNet packet body with ChaCha20-Poly1305.
+    pub fn mizar_net_seal_data(
+        &self,
+        key: Vec<u8>,
+        packet_number: u32,
+        authenticated_data: Vec<u8>,
+        plaintext: Vec<u8>,
+    ) -> Result<Vec<u8>, FfiError> {
+        mizar_net::crypto_seal_data(&key, packet_number, &authenticated_data, &plaintext)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Open one MizarNet packet body; a bad tag returns null.
+    pub fn mizar_net_open_data(
+        &self,
+        key: Vec<u8>,
+        packet_number: u32,
+        authenticated_data: Vec<u8>,
+        sealed: Vec<u8>,
+    ) -> Option<Vec<u8>> {
+        mizar_net::crypto_open_data(&key, packet_number, &authenticated_data, &sealed)
     }
 
     /// Build one `MZP1` header.

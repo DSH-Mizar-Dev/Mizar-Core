@@ -2,9 +2,9 @@
 
 use mizar_protocol::{
     ack_packet, binding_request, close_packet, data_packet, handshake_message, header, hello,
-    keepalive, looks_like_stun, parse_acks, parse_binding_response, parse_close, parse_data,
-    parse_header, parse_hello, transaction_id, Identity, MappedAddress, PacketType, Purpose,
-    Ticket,
+    keepalive, looks_like_stun, open_data, parse_acks, parse_binding_response, parse_close,
+    parse_data, parse_header, parse_hello, seal_data, session_keys, session_salt, transaction_id,
+    x25519, x25519_public, Identity, MappedAddress, PacketType, Purpose, Ticket,
 };
 
 use crate::FfiError;
@@ -13,6 +13,12 @@ use crate::FfiError;
 pub struct StunMappedAddress {
     pub ip: String,
     pub port: u16,
+}
+
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct SessionKeysInfo {
+    pub seal: Vec<u8>,
+    pub open: Vec<u8>,
 }
 
 #[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
@@ -105,6 +111,60 @@ pub(crate) fn identity_sign(seed: &[u8], message: &[u8]) -> Result<Vec<u8>, ()> 
 
 pub(crate) fn identity_verify(signature: &[u8], message: &[u8], endpoint_id: &str) -> bool {
     Identity::verify(endpoint_id, message, signature)
+}
+
+pub(crate) fn crypto_session_salt(local_endpoint_id: &str, remote_endpoint_id: &str) -> Vec<u8> {
+    session_salt(local_endpoint_id, remote_endpoint_id).to_vec()
+}
+
+pub(crate) fn crypto_session_keys(
+    shared_secret: &[u8],
+    salt: &[u8],
+    local_is_dialer: bool,
+) -> Result<SessionKeysInfo, ()> {
+    let shared_secret: [u8; 32] = shared_secret.try_into().map_err(|_| ())?;
+    let salt: [u8; 32] = salt.try_into().map_err(|_| ())?;
+    let keys = session_keys(&shared_secret, &salt, local_is_dialer);
+    Ok(SessionKeysInfo {
+        seal: keys.seal.to_vec(),
+        open: keys.open.to_vec(),
+    })
+}
+
+pub(crate) fn crypto_x25519_shared(secret: &[u8], public_key: &[u8]) -> Result<Vec<u8>, ()> {
+    let secret: [u8; 32] = secret.try_into().map_err(|_| ())?;
+    let public_key: [u8; 32] = public_key.try_into().map_err(|_| ())?;
+    Ok(x25519(&secret, &public_key).to_vec())
+}
+
+pub(crate) fn crypto_x25519_public(secret: &[u8]) -> Result<Vec<u8>, ()> {
+    let secret: [u8; 32] = secret.try_into().map_err(|_| ())?;
+    Ok(x25519_public(&secret).to_vec())
+}
+
+pub(crate) fn crypto_seal_data(
+    key: &[u8],
+    packet_number: u32,
+    authenticated_data: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, ()> {
+    let key: [u8; 32] = key.try_into().map_err(|_| ())?;
+    Ok(seal_data(
+        &key,
+        packet_number,
+        authenticated_data,
+        plaintext,
+    ))
+}
+
+pub(crate) fn crypto_open_data(
+    key: &[u8],
+    packet_number: u32,
+    authenticated_data: &[u8],
+    sealed: &[u8],
+) -> Option<Vec<u8>> {
+    let key: [u8; 32] = key.try_into().ok()?;
+    open_data(&key, packet_number, authenticated_data, sealed)
 }
 
 /// Opaque MizarNet endpoint identity; the seed stays inside the kernel.
