@@ -127,6 +127,21 @@ pub fn sent_media_file_path(root: &Path, session_id: &str, file_name: &str) -> P
     sent_media_session_directory(root, session_id).join(safe_file_name(file_name))
 }
 
+/// Safe session directory component for the sent-media store.
+pub fn sent_media_component_name(session_id: &str) -> String {
+    sent_media_component(session_id)
+}
+
+/// Last path piece for an asset file name; `.` and `..` become `file`.
+pub fn sent_media_file_name(file_name: &str) -> String {
+    safe_file_name(file_name)
+}
+
+/// One bundle as its index JSON object.
+pub fn encode_sent_media_bundle(bundle: &SentMediaBundle) -> Result<String, StoreError> {
+    Ok(encode_bundle(bundle)?.to_json())
+}
+
 pub fn encode_sent_media_index(bundles: &[SentMediaBundle]) -> Result<String, StoreError> {
     let mut items = Vec::with_capacity(bundles.len());
     for bundle in bundles {

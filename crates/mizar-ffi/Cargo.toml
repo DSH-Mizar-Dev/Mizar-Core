@@ -12,6 +12,7 @@ description = "UniFFI surface for Swift and Kotlin shells."
 mizar-narrative.workspace = true
 mizar-protocol.workspace = true
 mizar-runtime.workspace = true
+mizar-store.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true
 

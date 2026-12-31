@@ -9,6 +9,7 @@
 
 mod bridge;
 mod narrative;
+mod store;
 
 pub use narrative::NarrativeTurnRef;
 
@@ -1129,6 +1130,73 @@ impl CoreHandle {
     ) -> Result<bool, FfiError> {
         narrative::is_session_live(&state_json, latest_turn, session_running)
             .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// `MizarSentMedia/index.json` contents, or `[]` when missing or unreadable.
+    pub fn sent_media_load_index_json(&self, root: String) -> String {
+        store::sent_media_load_index_json(&root)
+    }
+
+    /// Validate and atomically write `MizarSentMedia/index.json`.
+    pub fn sent_media_save_index(
+        &self,
+        root: String,
+        bundles_json: String,
+    ) -> Result<(), FfiError> {
+        store::sent_media_save_index(&root, &bundles_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Bundles matching one session and prompt text, oldest first.
+    pub fn sent_media_bundles_matching_json(
+        &self,
+        bundles_json: String,
+        text: String,
+        session_id: String,
+    ) -> Result<String, FfiError> {
+        store::sent_media_bundles_matching_json(&bundles_json, &text, &session_id)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// One bundle counted from the newest match, or `null`.
+    pub fn sent_media_bundle_matching_json(
+        &self,
+        bundles_json: String,
+        text: String,
+        session_id: String,
+        occurrence_from_end: i64,
+    ) -> Result<String, FfiError> {
+        store::sent_media_bundle_matching_json(
+            &bundles_json,
+            &text,
+            &session_id,
+            occurrence_from_end,
+        )
+        .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Index of the bundle LRU removes first, or `-1` when empty.
+    pub fn sent_media_oldest_index(&self, bundles_json: String) -> Result<i64, FfiError> {
+        store::sent_media_oldest_index(&bundles_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Trimmed prompt key shown in the conversation.
+    pub fn sent_media_prompt_key(&self, text: String) -> String {
+        store::sent_media_prompt_key(&text)
+    }
+
+    /// True when the operator typed no words.
+    pub fn sent_media_is_media_only(&self, raw_user_text: String) -> bool {
+        store::sent_media_is_media_only(&raw_user_text)
+    }
+
+    /// Safe directory component for one session.
+    pub fn sent_media_component(&self, session_id: String) -> String {
+        store::sent_media_component(&session_id)
+    }
+
+    /// Last path piece for a stored asset file.
+    pub fn sent_media_file_name(&self, file_name: String) -> String {
+        store::sent_media_file_name(&file_name)
     }
 }
 

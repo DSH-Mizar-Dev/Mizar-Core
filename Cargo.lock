@@ -284,6 +284,7 @@ dependencies = [
  "mizar-narrative",
  "mizar-protocol",
  "mizar-runtime",
+ "mizar-store",
  "thiserror",
  "uniffi",
 ]
