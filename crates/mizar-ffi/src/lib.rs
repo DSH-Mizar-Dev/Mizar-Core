@@ -8,6 +8,7 @@
 //! not part of the exported command list.
 
 mod bridge;
+mod files;
 mod narrative;
 mod poll;
 mod route;
@@ -1567,6 +1568,39 @@ impl CoreHandle {
             file_name,
             directory,
         }
+    }
+
+    /// Normalize one workspace path.
+    pub fn files_normalize_path(&self, raw: String, workspace_root: Option<String>) -> String {
+        files::normalize(&raw, workspace_root.as_deref())
+    }
+
+    /// Index of the git entry a preview path names, or `-1`.
+    pub fn files_match_git_index(
+        &self,
+        preview_path: String,
+        entries_json: String,
+        workspace_root: Option<String>,
+    ) -> Result<i64, FfiError> {
+        files::match_git_index(&preview_path, &entries_json, workspace_root.as_deref())
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Aggregated session output files as JSON.
+    pub fn files_aggregate_outputs_json(
+        &self,
+        turns_json: String,
+        narrative_json: String,
+        workspace_root: Option<String>,
+        git_paths_json: String,
+    ) -> Result<String, FfiError> {
+        files::aggregate_outputs_json(
+            &turns_json,
+            &narrative_json,
+            workspace_root.as_deref(),
+            &git_paths_json,
+        )
+        .map_err(|_| FfiError::BadPayload)
     }
 }
 
