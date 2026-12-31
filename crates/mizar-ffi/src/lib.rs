@@ -17,7 +17,7 @@ mod route;
 mod store;
 mod text;
 
-pub use frame::{DecodedStateFrame, FrameDecodeResult};
+pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
 pub use narrative::NarrativeTurnRef;
 pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
 pub use preview::PreviewHistoryCore;
