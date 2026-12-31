@@ -1602,6 +1602,31 @@ impl CoreHandle {
         )
         .map_err(|_| FfiError::BadPayload)
     }
+
+    /// Whether a cached watermark above `2^53` still needs one full re-read.
+    pub fn history_needs_precision_repair(
+        &self,
+        delivered_seq: Option<i64>,
+        seq_precision_fixed: Option<bool>,
+    ) -> bool {
+        files::needs_precision_repair(delivered_seq, seq_precision_fixed)
+    }
+
+    /// Whether a cached history page covers a session row.
+    pub fn history_is_current_at(
+        &self,
+        synced_updated_at: Option<i64>,
+        content_revision: Option<String>,
+        updated_at: i64,
+        row_content_revision: Option<String>,
+    ) -> bool {
+        files::history_is_current_at(
+            synced_updated_at,
+            content_revision.as_deref(),
+            updated_at,
+            row_content_revision.as_deref(),
+        )
+    }
 }
 
 /// File name and directory split for a git path.

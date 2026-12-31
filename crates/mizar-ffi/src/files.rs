@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use mizar_protocol::{parse_json, JsonValue};
 use mizar_session::{
-    aggregate_files, match_git_path, normalize_path, DeliveredFile, GitFileEntry, PreviewKind,
-    SessionTurn,
+    aggregate_files, history_is_current, match_git_path, needs_seq_precision_repair,
+    normalize_path, CachedHistory, DeliveredFile, GitFileEntry, PreviewKind, SessionTurn,
 };
 
 fn object(value: &JsonValue) -> Result<&BTreeMap<String, JsonValue>, ()> {
@@ -216,9 +216,46 @@ pub(crate) fn aggregate_outputs_json(
     Ok(JsonValue::Array(outputs).to_json())
 }
 
+/// `CachedConversation.needsSeqPrecisionRepair`.
+pub(crate) fn needs_precision_repair(
+    delivered_seq: Option<i64>,
+    seq_precision_fixed: Option<bool>,
+) -> bool {
+    needs_seq_precision_repair(delivered_seq, seq_precision_fixed)
+}
+
+/// `HistorySyncPolicy.isCurrent`.
+pub(crate) fn history_is_current_at(
+    synced_updated_at: Option<i64>,
+    content_revision: Option<&str>,
+    updated_at: i64,
+    row_content_revision: Option<&str>,
+) -> bool {
+    let cached = CachedHistory {
+        synced_updated_at,
+        content_revision: content_revision.map(str::to_string),
+        delivered_seq: None,
+        seq_precision_fixed: None,
+    };
+    history_is_current(Some(&cached), updated_at, row_content_revision)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_watermarks_follow_the_runtime() {
+        assert!(needs_precision_repair(Some((1_i64 << 53) + 1), None));
+        assert!(!needs_precision_repair(Some((1_i64 << 53) + 1), Some(true)));
+        assert!(!needs_precision_repair(Some(1 << 53), None));
+        assert!(history_is_current_at(Some(100), None, 100, None));
+        assert!(!history_is_current_at(Some(99), None, 100, None));
+        assert!(history_is_current_at(Some(100), Some("a"), 100, Some("a")));
+        assert!(!history_is_current_at(Some(100), Some("a"), 100, Some("b")));
+        assert!(history_is_current_at(Some(100), Some("a"), 100, Some("  ")));
+        assert!(!history_is_current_at(None, None, 100, None));
+    }
 
     #[test]
     fn normalizes_and_matches_git_paths() {
