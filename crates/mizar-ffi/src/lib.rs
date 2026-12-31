@@ -8,6 +8,7 @@
 //! not part of the exported command list.
 
 mod bridge;
+mod directory;
 mod files;
 mod frame;
 mod mizar_net;
@@ -2021,6 +2022,105 @@ impl CoreHandle {
     /// Parse a close packet.
     pub fn mizar_net_parse_close(&self, data: Vec<u8>) -> Option<CloseInfo> {
         mizar_net::punch_parse_close(&data)
+    }
+
+    /// Apply legacy session rows additively to a stored directory index.
+    pub fn session_directory_merge_legacy_json(
+        &self,
+        index_json: String,
+        legacy_json: String,
+        agent_id: Option<String>,
+        at_reference_seconds: f64,
+    ) -> Result<String, FfiError> {
+        directory::merge_legacy_json(
+            &index_json,
+            &legacy_json,
+            agent_id.as_deref(),
+            at_reference_seconds,
+        )
+        .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Apply one legacy `session.list` response to a directory index.
+    pub fn session_directory_apply_legacy_list_json(
+        &self,
+        index_json: String,
+        legacy_json: String,
+        agent_id: Option<String>,
+        at_reference_seconds: f64,
+    ) -> Result<String, FfiError> {
+        directory::apply_legacy_list_json(
+            &index_json,
+            &legacy_json,
+            agent_id.as_deref(),
+            at_reference_seconds,
+        )
+        .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Archive one active session row into the retained historical rows.
+    pub fn session_directory_archive_json(
+        &self,
+        session_id: String,
+        index_json: String,
+        at_reference_seconds: f64,
+    ) -> Result<String, FfiError> {
+        directory::archive_json(&session_id, &index_json, at_reference_seconds)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Apply one `session.catalog` result to a directory index.
+    pub fn session_directory_apply_catalog_json(
+        &self,
+        result_json: String,
+        index_json: String,
+        agent_id: Option<String>,
+        at_reference_seconds: f64,
+    ) -> Result<String, FfiError> {
+        directory::apply_catalog_json(
+            &result_json,
+            &index_json,
+            agent_id.as_deref(),
+            at_reference_seconds,
+        )
+        .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Keep only the session rows a connection bound to one agent may draw.
+    pub fn workspace_catalog_scope_sessions_json(
+        &self,
+        rows_json: String,
+        engine: Option<String>,
+    ) -> Result<String, FfiError> {
+        directory::scope_sessions_json(&rows_json, engine.as_deref())
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Keep only the workspace rows a connection bound to one agent may draw.
+    pub fn workspace_catalog_scope_workspaces_json(
+        &self,
+        rows_json: String,
+        engine: Option<String>,
+    ) -> Result<String, FfiError> {
+        directory::scope_workspaces_json(&rows_json, engine.as_deref())
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Preserve legacy workspace membership under the narrow complete-list rules.
+    pub fn workspace_merge_legacy_membership_json(
+        &self,
+        fresh_json: String,
+        current_json: Option<String>,
+        listed_json: String,
+        retained_json: String,
+    ) -> Result<String, FfiError> {
+        directory::merge_legacy_workspace_membership_json(
+            &fresh_json,
+            current_json.as_deref(),
+            &listed_json,
+            &retained_json,
+        )
+        .map_err(|_| FfiError::BadPayload)
     }
 }
 

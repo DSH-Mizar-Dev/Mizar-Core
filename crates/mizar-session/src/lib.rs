@@ -3,11 +3,18 @@
 //! Ported from iOS 1.0.4 (`563ff19`): file aggregation, the preview-history cap,
 //! and the history-sync watermark. The cache codec belongs to `mizar-store`.
 
+mod directory;
 mod files;
 mod history;
 mod path;
 mod preview;
 
+pub use directory::{
+    applying_catalog, applying_legacy_list, archiving, decode_catalog, decode_index, decode_rows,
+    decode_string_set, decode_workspaces, encode_index, encode_rows, encode_workspaces,
+    merge_legacy_workspace_membership, merging_legacy, scope_sessions, scope_workspaces,
+    SessionCatalogResult, SessionIndex, SessionRow, WorkspaceRow,
+};
 pub use files::{
     aggregate_files, match_git_path, DeliveredFile, GitFileEntry, PreviewKind,
     SessionFilesSnapshot, SessionOutputFile, SessionPreviewRecord, SessionTurn,

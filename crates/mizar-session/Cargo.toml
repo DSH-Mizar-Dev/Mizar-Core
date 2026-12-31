@@ -11,6 +11,8 @@ description = "Session directory, file aggregation, and history-sync decisions."
 [dependencies]
 mizar-protocol.workspace = true
 mizar-narrative.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 mizar-narrative.workspace = true
