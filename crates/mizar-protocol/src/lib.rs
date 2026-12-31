@@ -31,6 +31,7 @@ pub use envelope::{
     PairResponse, ServerFrame, WelcomeFrame,
 };
 pub use error::{FrameError, JsonError};
+pub use hash::sha256;
 pub use identity::{
     open_data, seal_data, session_keys, session_salt, Identity, Purpose, SessionKeys,
 };

@@ -12,6 +12,7 @@ mod files;
 mod frame;
 mod narrative;
 mod notice;
+mod overlay;
 mod pairing;
 mod poll;
 mod preview;
@@ -1754,6 +1755,46 @@ impl CoreHandle {
     /// Whether a relay base URL can be dialled.
     pub fn pairing_is_usable_base_url(&self, value: String) -> bool {
         is_usable_base_url(&value)
+    }
+
+    /// First non-empty answer line truncated to 80 characters.
+    pub fn stash_overlay_title(&self, body: String) -> String {
+        overlay::title(&body)
+    }
+
+    /// Overlay entries inferred from stash bundle turns.
+    pub fn stash_overlay_entries_json(
+        &self,
+        turns_json: String,
+        excluded_session_ids_json: String,
+        stored_at_ms: i64,
+    ) -> Result<String, FfiError> {
+        overlay::entries_json(&turns_json, &excluded_session_ids_json, stored_at_ms)
+            .map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Host rows plus overlay rows the host does not already show, newest first.
+    pub fn stash_overlay_merged_list_json(
+        &self,
+        host_json: String,
+        overlay_json: String,
+    ) -> Result<String, FfiError> {
+        overlay::merged_list_json(&host_json, &overlay_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Scoped overlay file path (SHA-256 of host and scope).
+    pub fn stash_overlay_path(
+        &self,
+        directory: String,
+        host_id: String,
+        scope_key: String,
+    ) -> String {
+        overlay::scoped_path(&directory, &host_id, &scope_key)
+    }
+
+    /// Legacy host-only overlay file path.
+    pub fn stash_overlay_legacy_path(&self, directory: String, host_id: String) -> String {
+        overlay::legacy_path(&directory, &host_id)
     }
 }
 
