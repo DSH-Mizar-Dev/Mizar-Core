@@ -9,6 +9,7 @@ publish.workspace = true
 description = "UniFFI surface for Swift and Kotlin shells."
 
 [dependencies]
+mizar-narrative.workspace = true
 mizar-protocol.workspace = true
 mizar-runtime.workspace = true
 thiserror.workspace = true

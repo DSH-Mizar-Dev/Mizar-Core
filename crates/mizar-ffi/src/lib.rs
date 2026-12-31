@@ -8,6 +8,9 @@
 //! not part of the exported command list.
 
 mod bridge;
+mod narrative;
+
+pub use narrative::NarrativeTurnRef;
 
 use std::sync::{Arc, Mutex};
 
@@ -1081,6 +1084,51 @@ impl CoreHandle {
             .iter()
             .map(StateFrame::encode)
             .collect()
+    }
+
+    /// Decode a `narrative.update` or `narrative.answer` push into the tagged
+    /// event JSON. An empty string means the shell ignores the push.
+    pub fn narrative_decode_event_json(&self, name: String, data_json: String) -> String {
+        narrative::decode_event(&name, &data_json)
+    }
+
+    /// Apply one tagged narrative event to the JSON state. The state shape is
+    /// the 1.0.4 `NarrativeState` JSON.
+    pub fn narrative_reduce_json(
+        &self,
+        state_json: String,
+        event_json: String,
+    ) -> Result<String, FfiError> {
+        narrative::reduce(&state_json, &event_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Mark live narrative rows interrupted after the link dropped.
+    pub fn narrative_mark_link_interrupted_json(
+        &self,
+        state_json: String,
+        focus: String,
+    ) -> Result<String, FfiError> {
+        narrative::mark_link_interrupted(&state_json, &focus).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Merge two narrative segment lists; `null` on both sides stays `null`.
+    pub fn narrative_union_json(
+        &self,
+        cached_json: String,
+        fresh_json: String,
+    ) -> Result<String, FfiError> {
+        narrative::union(&cached_json, &fresh_json).map_err(|_| FfiError::BadPayload)
+    }
+
+    /// Whether the state still has genuine in-flight work.
+    pub fn narrative_is_session_live(
+        &self,
+        state_json: String,
+        latest_turn: Option<NarrativeTurnRef>,
+        session_running: Option<bool>,
+    ) -> Result<bool, FfiError> {
+        narrative::is_session_live(&state_json, latest_turn, session_running)
+            .map_err(|_| FfiError::BadPayload)
     }
 }
 
