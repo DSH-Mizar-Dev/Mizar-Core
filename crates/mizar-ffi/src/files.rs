@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use mizar_protocol::{parse_json, JsonValue};
 use mizar_session::{
     aggregate_files, history_is_current, match_git_path, needs_seq_precision_repair,
-    normalize_path, CachedHistory, DeliveredFile, GitFileEntry, PreviewKind, SessionTurn,
+    normalize_path, CachedHistory, DeliveredFile, GitFileEntry, MessagesCursor, PreviewKind,
+    SessionTurn,
 };
 
 fn object(value: &JsonValue) -> Result<&BTreeMap<String, JsonValue>, ()> {
@@ -240,6 +241,62 @@ pub(crate) fn history_is_current_at(
     history_is_current(Some(&cached), updated_at, row_content_revision)
 }
 
+/// What the next `session.messages` read should claim.
+#[derive(uniffi::Enum, Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MessagesCursorKind {
+    Unstated,
+    Empty,
+    After { seq: i64 },
+}
+
+/// `SessionMessagesCursor.resolving`.
+pub(crate) fn messages_cursor_resolving(
+    has_page: bool,
+    delivered_seq: Option<i64>,
+    seq_precision_fixed: Option<bool>,
+) -> MessagesCursorKind {
+    let page = if has_page {
+        Some(CachedHistory {
+            synced_updated_at: None,
+            content_revision: None,
+            delivered_seq,
+            seq_precision_fixed,
+        })
+    } else {
+        None
+    };
+    match MessagesCursor::resolving(page.as_ref()) {
+        MessagesCursor::Unstated => MessagesCursorKind::Unstated,
+        MessagesCursor::Empty => MessagesCursorKind::Empty,
+        MessagesCursor::After(seq) => MessagesCursorKind::After { seq },
+    }
+}
+
+/// `StashPullPolicy.shouldPull`.
+pub(crate) fn stash_should_pull(
+    local_agent_mode: bool,
+    connected: bool,
+    ready_phase: bool,
+    relay_base_url: Option<&str>,
+    seconds_since_last_pull: Option<f64>,
+) -> bool {
+    if local_agent_mode || connected || ready_phase {
+        return false;
+    }
+    let Some(url) = relay_base_url else {
+        return false;
+    };
+    if url.is_empty() {
+        return false;
+    }
+    if let Some(elapsed) = seconds_since_last_pull {
+        if elapsed < 60.0 {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,6 +336,48 @@ mod tests {
             .expect("match"),
             -1
         );
+    }
+
+    #[test]
+    fn messages_cursor_and_stash_policy() {
+        assert_eq!(
+            messages_cursor_resolving(false, None, None),
+            MessagesCursorKind::Empty
+        );
+        assert_eq!(
+            messages_cursor_resolving(true, None, None),
+            MessagesCursorKind::Unstated
+        );
+        assert_eq!(
+            messages_cursor_resolving(true, Some(42), None),
+            MessagesCursorKind::After { seq: 42 }
+        );
+        assert_eq!(
+            messages_cursor_resolving(true, Some((1_i64 << 53) + 1), None),
+            MessagesCursorKind::Empty
+        );
+        assert!(stash_should_pull(
+            false,
+            false,
+            false,
+            Some("https://r/r/X"),
+            None
+        ));
+        assert!(!stash_should_pull(
+            false,
+            false,
+            false,
+            Some("https://r/r/X"),
+            Some(59.0)
+        ));
+        assert!(!stash_should_pull(
+            false,
+            true,
+            false,
+            Some("https://r/r/X"),
+            None
+        ));
+        assert!(!stash_should_pull(false, false, false, None, None));
     }
 
     #[test]

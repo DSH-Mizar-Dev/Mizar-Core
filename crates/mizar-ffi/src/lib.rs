@@ -18,6 +18,7 @@ mod route;
 mod store;
 mod text;
 
+pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
 pub use narrative::NarrativeTurnRef;
 pub use notice::NoticeKind;
@@ -1664,6 +1665,34 @@ impl CoreHandle {
     /// Canonical reasoning-effort token.
     pub fn notice_normalized_effort(&self, raw: String) -> String {
         notice::normalized_effort(&raw)
+    }
+
+    /// What the next `session.messages` read should claim.
+    pub fn session_messages_cursor_resolving(
+        &self,
+        has_page: bool,
+        delivered_seq: Option<i64>,
+        seq_precision_fixed: Option<bool>,
+    ) -> MessagesCursorKind {
+        files::messages_cursor_resolving(has_page, delivered_seq, seq_precision_fixed)
+    }
+
+    /// Whether an offline stash pull should run now.
+    pub fn stash_should_pull(
+        &self,
+        local_agent_mode: bool,
+        connected: bool,
+        ready_phase: bool,
+        relay_base_url: Option<String>,
+        seconds_since_last_pull: Option<f64>,
+    ) -> bool {
+        files::stash_should_pull(
+            local_agent_mode,
+            connected,
+            ready_phase,
+            relay_base_url.as_deref(),
+            seconds_since_last_pull,
+        )
     }
 }
 
