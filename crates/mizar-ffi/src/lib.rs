@@ -12,6 +12,7 @@ mod narrative;
 mod poll;
 mod route;
 mod store;
+mod text;
 
 pub use narrative::NarrativeTurnRef;
 pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
@@ -1513,6 +1514,69 @@ impl CoreHandle {
     pub fn backoff_clamped_jitter(&self, jitter: f64) -> f64 {
         store::backoff_clamped_jitter(jitter)
     }
+
+    /// Drawn name for one language wire code.
+    pub fn code_syntax_language_display_name(&self, language: String) -> String {
+        text::language_display_name(&language)
+    }
+
+    /// Language wire code from a file name or path.
+    pub fn code_syntax_language_detect_file_name(&self, file_name: String) -> String {
+        text::language_detect_file_name(&file_name)
+    }
+
+    /// Language wire code from a Markdown fence info string.
+    pub fn code_syntax_language_detect_hint(&self, language_hint: Option<String>) -> String {
+        text::language_detect_hint(language_hint.as_deref())
+    }
+
+    /// Highlighted spans as JSON with UTF-16 offsets.
+    pub fn code_highlight_tokenize_json(
+        &self,
+        source: String,
+        language: String,
+        byte_limit: u64,
+    ) -> String {
+        text::tokenize_json(&source, &language, byte_limit)
+    }
+
+    /// Parsed Markdown blocks as JSON.
+    pub fn markdown_parse_json(&self, source: String) -> String {
+        text::markdown_parse_json(&source)
+    }
+
+    /// One Markdown image reference and its character length, or `null`.
+    pub fn markdown_image_reference_json(&self, source: String) -> String {
+        text::markdown_image_reference_json(&source)
+    }
+
+    /// Every image reference a paragraph is made of, or `null`.
+    pub fn markdown_images_json(&self, lines: Vec<String>) -> String {
+        text::markdown_images_json(&lines)
+    }
+
+    /// Unified diff rows as JSON.
+    pub fn unified_diff_parse_json(&self, patch: String) -> String {
+        text::unified_diff_parse_json(&patch)
+    }
+
+    /// File name and optional directory for one git path.
+    pub fn unified_diff_split_path(&self, path: String) -> SplitPathResult {
+        let (file_name, directory) = text::unified_diff_split_path(&path);
+        SplitPathResult {
+            file_name,
+            directory,
+        }
+    }
+}
+
+/// File name and directory split for a git path.
+#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+pub struct SplitPathResult {
+    /// Last path component.
+    pub file_name: String,
+    /// Directory before the file name, when present.
+    pub directory: Option<String>,
 }
 
 impl Default for CoreHandle {

@@ -13,6 +13,7 @@ mizar-narrative.workspace = true
 mizar-protocol.workspace = true
 mizar-runtime.workspace = true
 mizar-store.workspace = true
+mizar-text.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true
 
