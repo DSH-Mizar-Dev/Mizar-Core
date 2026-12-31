@@ -10,6 +10,7 @@
 mod bridge;
 mod files;
 mod frame;
+mod mizar_net;
 mod narrative;
 mod notice;
 mod overlay;
@@ -24,6 +25,7 @@ mod tier;
 
 pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
+pub use mizar_net::{MizarNetTicketInfo, StunMappedAddress};
 pub use narrative::NarrativeTurnRef;
 pub use notice::NoticeKind;
 pub use pairing::PairingTargetInfo;
@@ -1844,6 +1846,46 @@ impl CoreHandle {
         last_opened_id: Option<String>,
     ) -> i64 {
         tier::preferred_host_index(&host_ids, &paired_at_ms, last_opened_id.as_deref())
+    }
+
+    /// Whether a datagram carries a STUN magic cookie.
+    pub fn stun_looks_like_stun(&self, data: Vec<u8>) -> bool {
+        mizar_net::looks_like(&data)
+    }
+
+    /// Twelve-byte STUN transaction id when the datagram is long enough.
+    pub fn stun_transaction_id(&self, data: Vec<u8>) -> Option<Vec<u8>> {
+        mizar_net::transaction(&data)
+    }
+
+    /// A STUN Binding Request with no attributes.
+    pub fn stun_binding_request(&self, transaction_id: Vec<u8>) -> Vec<u8> {
+        mizar_net::request(&transaction_id)
+    }
+
+    /// Parse a STUN Binding Success Response.
+    pub fn stun_parse_binding_response(
+        &self,
+        data: Vec<u8>,
+        expected_transaction_id: Vec<u8>,
+    ) -> Option<StunMappedAddress> {
+        mizar_net::parse_response(&data, &expected_transaction_id)
+    }
+
+    /// Base64url ticket wire form.
+    pub fn mizar_net_ticket_encode(
+        &self,
+        v: i64,
+        endpoint_id: String,
+        relays: Vec<String>,
+        direct: Vec<String>,
+    ) -> String {
+        mizar_net::ticket_encode(v, &endpoint_id, &relays, &direct)
+    }
+
+    /// Parse a base64url ticket wire form.
+    pub fn mizar_net_ticket_decode(&self, encoded: String) -> Result<MizarNetTicketInfo, FfiError> {
+        mizar_net::ticket_decode(&encoded).map_err(|_| FfiError::BadPayload)
     }
 }
 
