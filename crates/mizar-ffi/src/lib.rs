@@ -12,6 +12,7 @@ mod files;
 mod frame;
 mod narrative;
 mod notice;
+mod pairing;
 mod poll;
 mod preview;
 mod route;
@@ -22,6 +23,7 @@ pub use files::MessagesCursorKind;
 pub use frame::{DecodedStateFrame, FrameDecodeResult, StateAppliedKind, StateChannelCore};
 pub use narrative::NarrativeTurnRef;
 pub use notice::NoticeKind;
+pub use pairing::PairingTargetInfo;
 pub use poll::{PollDecision, PollRecoveryCore, RunningPollCore};
 pub use preview::PreviewHistoryCore;
 pub use route::RouteEndpoint;
@@ -29,7 +31,7 @@ pub use store::SentMediaIndex;
 
 use std::sync::{Arc, Mutex};
 
-use mizar_protocol::{JsonValue, ServerFrame, StateFrame, WelcomeFrame};
+use mizar_protocol::{is_usable_base_url, JsonValue, ServerFrame, StateFrame, WelcomeFrame};
 use mizar_runtime::{
     Configuration, ConnectFailure, Connection, CoreEvent, DomainSnapshot, Mailbox,
     SnapshotDomain as RuntimeDomain, StreamItem,
@@ -1698,6 +1700,60 @@ impl CoreHandle {
     /// Normalize a self-hosted relay origin into a bare https origin.
     pub fn server_normalize_origin(&self, origin: String) -> Option<String> {
         route::normalize_origin(&origin)
+    }
+
+    /// Build a `mizar://pair?…` URI.
+    pub fn pairing_build(
+        &self,
+        authority: String,
+        code: String,
+        host_name: String,
+        protocol_version: i64,
+        base_url: Option<String>,
+    ) -> Option<String> {
+        pairing::build_uri(
+            &authority,
+            &code,
+            &host_name,
+            protocol_version,
+            base_url.as_deref(),
+        )
+    }
+
+    /// Parse a `mizar://pair?…` URI.
+    pub fn pairing_parse(&self, input: String) -> Option<PairingTargetInfo> {
+        pairing::parse_uri(&input)
+    }
+
+    /// Build a pairing target for a discovered self-hosted computer.
+    pub fn pairing_self_hosted(
+        &self,
+        origin: String,
+        room: String,
+        code: String,
+        name: Option<String>,
+    ) -> Option<PairingTargetInfo> {
+        pairing::self_hosted(&origin, &room, &code, name.as_deref())
+    }
+
+    /// Build a direct URL for one authority.
+    pub fn pairing_url(&self, authority: String, path: String, scheme: String) -> Option<String> {
+        pairing::build_url(&authority, &path, &scheme)
+    }
+
+    /// Relay WebSocket URL with an explicit path.
+    pub fn pairing_relay_web_socket_url(&self, base_url: String, path: String) -> Option<String> {
+        pairing::relay_ws(&base_url, &path)
+    }
+
+    /// Relay HTTP URL with an explicit path.
+    pub fn pairing_relay_http_url(&self, base_url: String, path: String) -> Option<String> {
+        pairing::relay_http(&base_url, &path)
+    }
+
+    /// Whether a relay base URL can be dialled.
+    pub fn pairing_is_usable_base_url(&self, value: String) -> bool {
+        is_usable_base_url(&value)
     }
 }
 
