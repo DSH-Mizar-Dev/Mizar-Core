@@ -7,6 +7,7 @@
 //! constant-time claim.
 
 use crate::hash::sha512;
+use crate::secret::wipe;
 
 const MASK51: u128 = (1u128 << 51) - 1;
 const P32: [u8; 32] = {
@@ -210,12 +211,20 @@ fn fe_sq(value: &Fe) -> Fe {
     fe_mul(value, value)
 }
 
+fn ct_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
 fn fe_eq(left: &Fe, right: &Fe) -> bool {
-    fe_to_bytes(left) == fe_to_bytes(right)
+    ct_eq(&fe_to_bytes(left), &fe_to_bytes(right))
 }
 
 fn fe_is_zero(value: &Fe) -> bool {
-    fe_to_bytes(value) == [0u8; 32]
+    ct_eq(&fe_to_bytes(value), &[0u8; 32])
 }
 
 fn fe_is_negative(value: &Fe) -> bool {
@@ -314,10 +323,25 @@ fn clamp_scalar(scalar: &[u8; 32]) -> [u8; 32] {
 
 /// RFC 7748 X25519. Both inputs are clamped the way CryptoKit clamps them.
 pub fn x25519(scalar: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
-    let scalar = clamp_scalar(scalar);
+    let mut scalar = clamp_scalar(scalar);
     let mut u = *point;
     u[31] &= 127;
-    fe_to_bytes(&montgomery(&scalar, &fe_from_bytes(&u)))
+    let shared = fe_to_bytes(&montgomery(&scalar, &fe_from_bytes(&u)));
+    wipe(&mut scalar);
+    shared
+}
+
+/// RFC 7748 X25519 with the all-zero shared-secret check.
+///
+/// A low-order remote public key can make the agreement output all zeros.
+/// Callers opening a session or handshake must reject that output.
+pub fn x25519_shared(scalar: &[u8; 32], point: &[u8; 32]) -> Option<[u8; 32]> {
+    let shared = x25519(scalar, point);
+    if shared.iter().all(|byte| *byte == 0) {
+        None
+    } else {
+        Some(shared)
+    }
 }
 
 /// Public u-coordinate of `scalar` times the X25519 base point 9.
@@ -472,14 +496,16 @@ fn order_bit(bit: u32) -> bool {
 }
 
 fn wider_ge_shifted(acc: &[u8; 64], shift: u32) -> bool {
+    let mut greater = 0u8;
+    let mut less = 0u8;
     for bit in (0..512u32).rev() {
         let left = (acc[(bit / 8) as usize] >> (bit % 8)) & 1;
-        let right = u8::from(bit >= shift && order_bit(bit - shift));
-        if left != right {
-            return left > right;
-        }
+        let right = u8::from(bit >= shift && order_bit(bit.saturating_sub(shift)));
+        let undecided = 1 ^ (greater | less);
+        greater |= undecided & left & (1 ^ right);
+        less |= undecided & (1 ^ left) & right;
     }
-    true
+    less == 0
 }
 
 fn wider_sub_shifted(acc: &mut [u8; 64], shift: u32) {
@@ -494,13 +520,8 @@ fn wider_sub_shifted(acc: &mut [u8; 64], shift: u32) {
         }
         let slot = index as usize;
         let cur = i16::from(acc[slot]) - lbyte - borrow;
-        if cur < 0 {
-            acc[slot] = (cur + 256) as u8;
-            borrow = 1;
-        } else {
-            acc[slot] = cur as u8;
-            borrow = 0;
-        }
+        acc[slot] = cur as u8;
+        borrow = (cur >> 15) & 1;
     }
 }
 
@@ -509,8 +530,12 @@ fn reduce_mod_l(input: &[u8]) -> [u8; 32] {
     let n = input.len().min(64);
     acc[..n].copy_from_slice(&input[..n]);
     for shift in (0..=259u32).rev() {
-        if wider_ge_shifted(&acc, shift) {
-            wider_sub_shifted(&mut acc, shift);
+        let ge = wider_ge_shifted(&acc, shift);
+        let mut reduced = acc;
+        wider_sub_shifted(&mut reduced, shift);
+        let mask = 0u8.wrapping_sub(u8::from(ge));
+        for (slot, candidate) in acc.iter_mut().zip(reduced) {
+            *slot = (*slot & !mask) | (candidate & mask);
         }
     }
     let mut out = [0u8; 32];
@@ -564,29 +589,45 @@ fn expanded_scalar(seed: &[u8; 32]) -> ([u8; 32], [u8; 64]) {
 }
 
 pub(crate) fn ed25519_public_key(seed: &[u8; 32]) -> [u8; 32] {
-    let (scalar, _) = expanded_scalar(seed);
-    point_encode(&scalarmult(&scalar, &basepoint()))
+    let (mut scalar, mut hash) = expanded_scalar(seed);
+    let public = point_encode(&scalarmult(&scalar, &basepoint()));
+    wipe(&mut scalar);
+    wipe(&mut hash);
+    public
 }
 
 /// Deterministic RFC 8032 signature. CryptoKit's own signatures are randomized;
 /// verification accepts both.
 pub(crate) fn ed25519_sign(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
-    let (scalar, hash) = expanded_scalar(seed);
+    let (mut scalar, mut hash) = expanded_scalar(seed);
     let public = point_encode(&scalarmult(&scalar, &basepoint()));
     let mut nonce_input = Vec::with_capacity(64 + message.len());
     nonce_input.extend_from_slice(&hash[32..]);
     nonce_input.extend_from_slice(message);
-    let nonce = reduce_mod_l(&sha512(&nonce_input));
+    let mut nonce_hash = sha512(&nonce_input);
+    wipe(&mut nonce_input);
+    let mut nonce = reduce_mod_l(&nonce_hash);
+    wipe(&mut nonce_hash);
     let commitment = point_encode(&scalarmult(&nonce, &basepoint()));
     let mut challenge_input = Vec::with_capacity(64 + message.len());
     challenge_input.extend_from_slice(&commitment);
     challenge_input.extend_from_slice(&public);
     challenge_input.extend_from_slice(message);
-    let challenge = reduce_mod_l(&sha512(&challenge_input));
-    let signature_s = add_mod_l(&nonce, &mul_mod_l(&challenge, &scalar));
+    let mut challenge_hash = sha512(&challenge_input);
+    wipe(&mut challenge_input);
+    let mut challenge = reduce_mod_l(&challenge_hash);
+    wipe(&mut challenge_hash);
+    let mut product = mul_mod_l(&challenge, &scalar);
+    let mut signature_s = add_mod_l(&nonce, &product);
     let mut out = [0u8; 64];
     out[..32].copy_from_slice(&commitment);
     out[32..].copy_from_slice(&signature_s);
+    wipe(&mut scalar);
+    wipe(&mut hash);
+    wipe(&mut nonce);
+    wipe(&mut challenge);
+    wipe(&mut product);
+    wipe(&mut signature_s);
     out
 }
 
@@ -611,14 +652,15 @@ pub(crate) fn ed25519_verify(public: &[u8; 32], message: &[u8], signature: &[u8;
     let challenge = reduce_mod_l(&sha512(&challenge_input));
     let left = scalarmult(&s, &basepoint());
     let right = point_add(&point_r, &scalarmult(&challenge, &point_a));
-    point_encode(&left) == point_encode(&right)
+    ct_eq(&point_encode(&left), &point_encode(&right))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         ed25519_public_key, ed25519_sign, ed25519_verify, fe_add, fe_eq, fe_from_bytes,
-        fe_from_u64, fe_invert, fe_mul, fe_one, fe_sub, fe_to_bytes, x25519, x25519_public, P32,
+        fe_from_u64, fe_invert, fe_mul, fe_one, fe_sub, fe_to_bytes, x25519, x25519_public,
+        x25519_shared, P32,
     };
 
     fn unhex(text: &str) -> Vec<u8> {
@@ -681,6 +723,20 @@ mod tests {
             hex(&shared),
             "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
         );
+        assert_eq!(x25519_shared(&alice, &x25519_public(&bob)), Some(shared));
+    }
+
+    #[test]
+    fn x25519_shared_rejects_the_all_zero_agreement() {
+        let secret = arr32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        assert_eq!(x25519(&secret, &[0u8; 32]), [0u8; 32]);
+        assert_eq!(x25519_shared(&secret, &[0u8; 32]), None);
+        // The low-order points all produce an all-zero shared secret.
+        let mut one = [0u8; 32];
+        one[0] = 1;
+        if x25519(&secret, &one) == [0u8; 32] {
+            assert_eq!(x25519_shared(&secret, &one), None);
+        }
     }
 
     #[test]

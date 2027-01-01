@@ -7,6 +7,3 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 description = "Phone wire protocol: exact-integer JSON, state-channel frames, and shared constants."
-
-[dependencies]
-thiserror.workspace = true

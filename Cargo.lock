@@ -302,9 +302,6 @@ dependencies = [
 [[package]]
 name = "mizar-protocol"
 version = "0.1.0"
-dependencies = [
- "thiserror",
-]
 
 [[package]]
 name = "mizar-runtime"
@@ -333,7 +330,6 @@ version = "0.1.0"
 dependencies = [
  "mizar-narrative",
  "mizar-protocol",
- "serde",
  "serde_json",
 ]
 

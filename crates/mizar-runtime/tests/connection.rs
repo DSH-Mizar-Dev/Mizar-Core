@@ -558,6 +558,27 @@ fn events() {
 }
 
 #[test]
+fn subscriber_queue_keeps_the_newest_frames() {
+    let socket = SharedSocket::responding(welcome_on_hello);
+    let mut connection = connection(direct(5_000), socket);
+    connect_ready(&mut connection);
+    let stream = connection.events();
+    for index in 0..300 {
+        connection.receive_text(&event_frame(
+            "session.changed",
+            obj(vec![("n", JsonValue::Integer(index))]),
+        ));
+    }
+    let mut values = Vec::new();
+    while let StreamItem::Frame(ServerFrame::Event { data, .. }) = connection.poll_event(stream) {
+        values.push(data.get("n").and_then(JsonValue::as_i64).unwrap());
+    }
+    assert_eq!(values.len(), 256);
+    assert_eq!(values.first().copied(), Some(44));
+    assert_eq!(values.last().copied(), Some(299));
+}
+
+#[test]
 fn unknown_frames_are_not_fatal() {
     let socket = SharedSocket::responding(answering(|kind, id| {
         (kind == "host.info").then(|| ok_frame(id, Some(obj(vec![("hostId", json_str("h1"))]))))
@@ -811,8 +832,9 @@ fn p2p_hello_rides_the_punched_session() {
 fn open_punch_pair(
     acceptor_id: &str,
 ) -> (mizar_runtime::PunchSession, mizar_runtime::PunchSession) {
-    let dialer_id =
-        mizar_protocol::Identity::derived(&[1], mizar_protocol::Purpose::Device).endpoint_id;
+    let dialer_id = mizar_protocol::Identity::derived(&[1], mizar_protocol::Purpose::Device)
+        .endpoint_id
+        .clone();
     let secret = |fill: u8| -> [u8; 32] {
         let mut out = [0u8; 32];
         for (index, byte) in out.iter_mut().enumerate() {
@@ -833,7 +855,8 @@ fn open_punch_pair(
         from_own_punch: true,
         chunk_bytes: 1024,
         keepalive_ms: 22_000,
-    });
+    })
+    .expect("dialer");
     let acceptor = mizar_runtime::PunchSession::open(mizar_runtime::PunchOpen {
         role: mizar_runtime::PunchRole::Acceptor,
         connection_id: 7,
@@ -845,7 +868,8 @@ fn open_punch_pair(
         from_own_punch: false,
         chunk_bytes: 1024,
         keepalive_ms: 22_000,
-    });
+    })
+    .expect("acceptor");
     (dialer, acceptor)
 }
 

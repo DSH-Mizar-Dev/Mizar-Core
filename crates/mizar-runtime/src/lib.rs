@@ -44,7 +44,7 @@ pub use punch_engine::{Datagram, Intent, Policy, PunchEngine, PunchEngineError, 
 pub use punch_frame::PunchFrameSocket;
 pub use punch_session::{
     signed_hello, verified_hello, PunchHealth, PunchOpen, PunchRole, PunchSession, SessionClosed,
-    VerifiedHello,
+    SessionKeyError, VerifiedHello,
 };
 pub use reconnect_plan::ReconnectPlan;
 pub use route_policy::{allowed, allows};

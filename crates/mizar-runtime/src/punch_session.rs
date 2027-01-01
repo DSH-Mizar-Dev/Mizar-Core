@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use mizar_protocol::{
     ack_packet, close_packet, data_packet, handshake_message, header, hello, keepalive, open_data,
     parse_acks, parse_close, parse_data, parse_header, parse_hello, seal_data, session_keys,
-    session_salt, x25519, x25519_public, Identity, PacketType, MAX_ACKS,
+    session_salt, x25519_public, x25519_shared, Identity, PacketType, MAX_ACKS,
 };
 
 const ACK_INTERVAL_MS: u64 = 25;
@@ -23,9 +23,21 @@ const RECENT_LIMIT: usize = 64;
 const DEFAULT_CHUNK_BYTES: usize = 1024;
 const DEFAULT_KEEPALIVE_MS: u64 = 22_000;
 
-/// `send` was called after the session closed.
+/// `send` was called after the session closed or its packet-number space ran out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionClosed;
+
+/// The X25519 exchange produced an all-zero shared secret.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionKeyError;
+
+impl std::fmt::Display for SessionKeyError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the X25519 shared secret is all zeros")
+    }
+}
+
+impl std::error::Error for SessionKeyError {}
 
 /// Which side sealed which direction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -116,9 +128,9 @@ pub struct PunchSession {
     next_ack_ms: u64,
     next_retransmit_ms: u64,
     next_keepalive_ms: u64,
-    outgoing: u32,
+    outgoing: u64,
     unacked: BTreeMap<u32, Pending>,
-    expected: u32,
+    expected: u64,
     reorder: BTreeMap<u32, Buffered>,
     incoming: Vec<u8>,
     incoming_length: Option<usize>,
@@ -137,11 +149,15 @@ pub struct PunchSession {
 
 impl PunchSession {
     /// Keys come from the two ephemeral publics and the sorted endpoint ids.
-    pub fn open(config: PunchOpen<'_>) -> Self {
-        let shared = x25519(
+    ///
+    /// An X25519 agreement that yields all-zero bytes (a low-order remote
+    /// public key) is refused.
+    pub fn open(config: PunchOpen<'_>) -> Result<Self, SessionKeyError> {
+        let shared = x25519_shared(
             config.local_ephemeral_secret,
             config.remote_ephemeral_public,
-        );
+        )
+        .ok_or(SessionKeyError)?;
         let salt = session_salt(config.local_endpoint_id, config.remote_endpoint_id);
         let keys = session_keys(&shared, &salt, config.role == PunchRole::Dialer);
         let chunk_bytes = if config.chunk_bytes == 0 {
@@ -154,7 +170,7 @@ impl PunchSession {
         } else {
             config.keepalive_ms
         };
-        Self {
+        Ok(Self {
             role: config.role,
             connection_id: config.connection_id,
             remote_endpoint_id: config.remote_endpoint_id.to_string(),
@@ -185,7 +201,7 @@ impl PunchSession {
             closed: false,
             queued: VecDeque::new(),
             outbox: Vec::new(),
-        }
+        })
     }
 
     /// Dialer or acceptor.
@@ -229,6 +245,17 @@ impl PunchSession {
         if self.closed {
             return Err(SessionClosed);
         }
+        let chunks = if data.is_empty() {
+            1
+        } else {
+            data.len().div_ceil(self.chunk_bytes)
+        };
+        let Some(next_outgoing) = self.outgoing.checked_add(chunks as u64) else {
+            return Err(SessionClosed);
+        };
+        if next_outgoing > u64::from(u32::MAX) + 1 {
+            return Err(SessionClosed);
+        }
         self.now_ms = now_ms;
         if data.is_empty() {
             self.send_chunk(0, &[]);
@@ -254,29 +281,40 @@ impl PunchSession {
     }
 
     /// Feed one datagram. Garbage still refreshes the idle timer.
+    ///
+    /// A valid header naming another connection id is rejected before any
+    /// control action or idle-timer refresh.
     pub fn receive_datagram(&mut self, data: &[u8], now_ms: u64) {
         if self.closed {
             return;
         }
         self.now_ms = now_ms;
-        self.last_received_ms = now_ms;
-        self.idle = false;
         let Some(header) = parse_header(data) else {
+            self.last_received_ms = now_ms;
+            self.idle = false;
             return;
         };
+        if header.connection_id != self.connection_id {
+            return;
+        }
+        self.last_received_ms = now_ms;
+        self.idle = false;
         match header.kind {
             PacketType::Data => self.handle_data(data),
             PacketType::Ack => {
-                if let Some((_, acks)) = parse_acks(data) {
-                    self.process_acks(&acks, now_ms);
+                if let Some((connection_id, acks)) = parse_acks(data) {
+                    if connection_id == self.connection_id {
+                        self.process_acks(&acks, now_ms);
+                    }
                 }
             }
             PacketType::Keepalive => {}
             PacketType::Close => {
-                let reason = parse_close(data)
-                    .map(|(_, reason)| reason)
-                    .unwrap_or_default();
-                self.close_internal(&format!("the peer closed the session: {reason}"));
+                if let Some((connection_id, reason)) = parse_close(data) {
+                    if connection_id == self.connection_id {
+                        self.close_internal(&format!("the peer closed the session: {reason}"));
+                    }
+                }
             }
             PacketType::ClientHello | PacketType::ServerHello => {}
         }
@@ -314,8 +352,8 @@ impl PunchSession {
     }
 
     fn send_chunk(&mut self, message_length: usize, chunk: &[u8]) {
-        let packet_number = self.outgoing;
-        self.outgoing = self.outgoing.wrapping_add(1);
+        let packet_number = u32::try_from(self.outgoing).expect("send prechecks packet numbers");
+        self.outgoing += 1;
         let acks = self.piggybacked_acks();
         let ack_count = acks.len().min(MAX_ACKS);
         let payload_length = 4 + 1 + ack_count * 4 + 4 + chunk.len() + 16;
@@ -343,10 +381,15 @@ impl PunchSession {
     }
 
     fn handle_data(&mut self, data: &[u8]) {
+        if self.expected > u64::from(u32::MAX) {
+            return;
+        }
         let Some(packet) = parse_data(data) else {
             return;
         };
-        self.process_acks(&packet.acks, self.now_ms);
+        if packet.connection_id != self.connection_id {
+            return;
+        }
         let Some(chunk) = open_data(
             &self.open_key,
             packet.packet_number,
@@ -355,15 +398,20 @@ impl PunchSession {
         ) else {
             return;
         };
+        self.process_acks(&packet.acks, self.now_ms);
         self.record_received(packet.packet_number);
-        if packet.packet_number == self.expected {
+        let packet_number = u64::from(packet.packet_number);
+        if packet_number == self.expected {
             self.accept_chunk(packet.message_length, &chunk);
-            self.expected = self.expected.wrapping_add(1);
-            while let Some(buffered) = self.reorder.remove(&self.expected) {
+            self.expected += 1;
+            while let Ok(next) = u32::try_from(self.expected) {
+                let Some(buffered) = self.reorder.remove(&next) else {
+                    break;
+                };
                 self.accept_chunk(buffered.message_length, &buffered.chunk);
-                self.expected = self.expected.wrapping_add(1);
+                self.expected += 1;
             }
-        } else if packet.packet_number > self.expected && self.reorder.len() < REORDER_LIMIT {
+        } else if packet_number > self.expected && self.reorder.len() < REORDER_LIMIT {
             self.reorder.insert(
                 packet.packet_number,
                 Buffered {
@@ -530,4 +578,184 @@ fn rto_ms(attempts: u32) -> u64 {
     }
     let shifted = 300u64 << attempts.min(4);
     shifted.min(2_000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PunchOpen, PunchRole, PunchSession, SessionClosed, SessionKeyError};
+    use mizar_protocol::{
+        ack_packet, close_packet, data_packet, keepalive, x25519_public, x25519_shared,
+    };
+
+    fn secret(fill: u8) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for (index, byte) in out.iter_mut().enumerate() {
+            *byte = fill.wrapping_add(index as u8);
+        }
+        out
+    }
+
+    fn open_pair() -> (PunchSession, PunchSession) {
+        let dialer_secret = secret(0x40);
+        let acceptor_secret = secret(0x90);
+        let dialer = PunchSession::open(PunchOpen {
+            role: PunchRole::Dialer,
+            connection_id: 7,
+            local_endpoint_id: "dialer.example",
+            remote_endpoint_id: "acceptor.example",
+            local_ephemeral_secret: &dialer_secret,
+            remote_ephemeral_public: &x25519_public(&acceptor_secret),
+            now_ms: 0,
+            from_own_punch: true,
+            chunk_bytes: 1024,
+            keepalive_ms: 22_000,
+        })
+        .expect("dialer");
+        let acceptor = PunchSession::open(PunchOpen {
+            role: PunchRole::Acceptor,
+            connection_id: 7,
+            local_endpoint_id: "acceptor.example",
+            remote_endpoint_id: "dialer.example",
+            local_ephemeral_secret: &acceptor_secret,
+            remote_ephemeral_public: &x25519_public(&dialer_secret),
+            now_ms: 0,
+            from_own_punch: false,
+            chunk_bytes: 1024,
+            keepalive_ms: 22_000,
+        })
+        .expect("acceptor");
+        (dialer, acceptor)
+    }
+
+    #[test]
+    fn all_zero_x25519_agreement_is_refused() {
+        let local = secret(0x11);
+        assert_eq!(x25519_shared(&local, &[0u8; 32]), None);
+        let result = PunchSession::open(PunchOpen {
+            role: PunchRole::Dialer,
+            connection_id: 1,
+            local_endpoint_id: "dialer.example",
+            remote_endpoint_id: "acceptor.example",
+            local_ephemeral_secret: &local,
+            remote_ephemeral_public: &[0u8; 32],
+            now_ms: 0,
+            from_own_punch: true,
+            chunk_bytes: 0,
+            keepalive_ms: 0,
+        });
+        assert_eq!(result.err(), Some(SessionKeyError));
+    }
+
+    #[test]
+    fn unauthenticated_data_does_not_process_acks() {
+        let (mut dialer, mut acceptor) = open_pair();
+        acceptor.send(b"pending", 0).unwrap();
+        assert_eq!(acceptor.pending_count(), 1);
+        for packet in acceptor.drain_outbound() {
+            dialer.receive_datagram(&packet, 5);
+        }
+        // A data packet whose ack list names packet 0, but whose tag is bad.
+        let forged = data_packet(7, 9, &[0], 4, &[0xde; 20]);
+        acceptor.receive_datagram(&forged, 10);
+        assert_eq!(acceptor.pending_count(), 1);
+        assert!(acceptor.pop_message().is_none());
+        assert!(!acceptor.is_closed());
+
+        // A valid data packet still clears the pending packet.
+        dialer.send(b"hi", 10).unwrap();
+        for packet in dialer.drain_outbound() {
+            acceptor.receive_datagram(&packet, 20);
+        }
+        assert_eq!(acceptor.pending_count(), 0);
+        assert_eq!(acceptor.pop_message(), Some(b"hi".to_vec()));
+    }
+
+    #[test]
+    fn control_packets_from_another_connection_id_are_ignored() {
+        let (_dialer, mut acceptor) = open_pair();
+        acceptor.send(b"waiting", 0).unwrap();
+        assert_eq!(acceptor.pending_count(), 1);
+        let _ = acceptor.drain_outbound();
+
+        let wrong = 8;
+        acceptor.receive_datagram(&ack_packet(wrong, &[0]), 5);
+        assert_eq!(acceptor.pending_count(), 1);
+
+        acceptor.receive_datagram(&close_packet(wrong, "spoofed"), 5);
+        assert!(!acceptor.is_closed());
+        assert!(acceptor.drain_outbound().is_empty());
+
+        // A wrong-id keepalive must not reset the idle timer either.
+        acceptor.tick(66_100);
+        assert!(acceptor.idle);
+        acceptor.receive_datagram(&keepalive(wrong), 70_000);
+        assert!(acceptor.idle);
+        acceptor.receive_datagram(&keepalive(7), 70_000);
+        assert!(!acceptor.idle);
+
+        // A right-id ack still works.
+        acceptor.receive_datagram(&ack_packet(7, &[0]), 70_010);
+        assert_eq!(acceptor.pending_count(), 0);
+
+        // A right-id close still closes.
+        acceptor.receive_datagram(&close_packet(7, "real"), 70_020);
+        assert!(acceptor.is_closed());
+    }
+
+    #[test]
+    fn data_from_another_connection_id_is_ignored() {
+        let (mut dialer, mut acceptor) = open_pair();
+        dialer.send(b"should not land", 0).unwrap();
+        let mut packets = dialer.drain_outbound();
+        let packet = &mut packets[0];
+        // Rewrite only the connection id in the header: parse_header still
+        // accepts it, but the session must reject it before decryption.
+        packet[5..13].copy_from_slice(&8u64.to_be_bytes());
+        acceptor.receive_datagram(packet, 5);
+        assert!(acceptor.pop_message().is_none());
+        assert!(!acceptor.is_closed());
+    }
+
+    #[test]
+    fn outgoing_packet_numbers_refuse_to_wrap() {
+        let (mut dialer, _) = open_pair();
+        dialer.outgoing = u64::from(u32::MAX) + 1;
+        assert_eq!(dialer.send(b"no room", 0), Err(SessionClosed));
+        assert!(dialer.drain_outbound().is_empty());
+        assert_eq!(dialer.pending_count(), 0);
+
+        // A multi-chunk message is refused as a whole, not half-sent.
+        dialer.outgoing = u64::from(u32::MAX);
+        dialer.chunk_bytes = 1;
+        assert_eq!(dialer.send(b"ab", 0), Err(SessionClosed));
+        assert!(dialer.drain_outbound().is_empty());
+        assert_eq!(dialer.pending_count(), 0);
+
+        // The last representable packet number is still usable once.
+        assert_eq!(dialer.send(b"x", 0), Ok(()));
+        assert_eq!(dialer.pending_count(), 1);
+        assert_eq!(dialer.outgoing, u64::from(u32::MAX) + 1);
+        assert_eq!(dialer.send(b"y", 0), Err(SessionClosed));
+    }
+
+    #[test]
+    fn expected_incoming_packet_number_refuses_to_wrap() {
+        let (mut dialer, mut acceptor) = open_pair();
+        dialer.outgoing = u64::from(u32::MAX);
+        acceptor.expected = u64::from(u32::MAX);
+        dialer.send(b"last", 0).unwrap();
+        let packets = dialer.drain_outbound();
+        assert_eq!(packets.len(), 1);
+        acceptor.receive_datagram(&packets[0], 5);
+        assert_eq!(acceptor.pop_message(), Some(b"last".to_vec()));
+        assert_eq!(acceptor.expected, u64::from(u32::MAX) + 1);
+
+        // Neither a replay of the last packet nor a fresh zero packet is accepted.
+        acceptor.receive_datagram(&packets[0], 6);
+        assert!(acceptor.pop_message().is_none());
+        assert_eq!(acceptor.expected, u64::from(u32::MAX) + 1);
+
+        // The sender cannot wrap and reuse nonce zero either.
+        assert_eq!(dialer.send(b"again", 7), Err(SessionClosed));
+    }
 }

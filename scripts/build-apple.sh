@@ -30,18 +30,45 @@ if [ "${1:-}" = "--dev" ]; then
 fi
 if [ "$dev" = "1" ]; then
     out="${1:-"$root/artifacts/apple-dev"}"
-    target_dir="${CARGO_TARGET_DIR:-/tmp/mizar-apple-dev}"
+    default_target_label="apple-dev"
     profile="dev"
     profile_dir="debug"
     release_arg=""
     triples=(aarch64-apple-darwin aarch64-apple-ios-sim)
 else
     out="${1:-"$root/artifacts/apple"}"
-    target_dir="${CARGO_TARGET_DIR:-/tmp/mizar-apple}"
+    default_target_label="apple"
     profile="release"
     profile_dir="release"
     release_arg="--release"
     triples=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin)
+fi
+
+if [ -z "$out" ] || [[ "$out" == -* ]]; then
+    echo "build-apple: invalid output path: $out" >&2
+    exit 1
+fi
+mkdir -p "$out"
+out="$(cd "$out" && pwd -P)"
+case "$out" in
+    /|/tmp|/private/tmp|/var/tmp|/private/var/tmp|"$HOME"|"$root")
+        echo "build-apple: refusing unsafe output directory: $out" >&2
+        exit 1
+        ;;
+esac
+
+temp_target=""
+if [ -z "${CARGO_TARGET_DIR:-}" ]; then
+    temp_target="$(mktemp -d "${TMPDIR:-/tmp}/mizar-${default_target_label}.XXXXXX")"
+    target_dir="$temp_target"
+    cleanup_target() {
+        if [ -n "$temp_target" ] && [ -d "$temp_target" ]; then
+            rm -rf "$temp_target"
+        fi
+    }
+    trap cleanup_target EXIT
+else
+    target_dir="$CARGO_TARGET_DIR"
 fi
 
 cargo build -p mizar-ffi $release_arg --target-dir "$target_dir"

@@ -580,7 +580,8 @@ impl PunchSessionCore {
             from_own_punch: config.from_own_punch,
             chunk_bytes,
             keepalive_ms: config.keepalive_ms,
-        });
+        })
+        .map_err(|_| FfiError::BadPayload)?;
         Ok(Self {
             inner: Mutex::new(session),
         })
@@ -796,6 +797,10 @@ mod tests {
             Some(PacketType::ClientHello)
         );
         engine.poll(400);
+        assert_eq!(engine.take_outcome(), None);
+        engine.poll(4_999);
+        assert_eq!(engine.take_outcome(), None);
+        engine.poll(5_000);
         assert_eq!(
             engine.take_outcome(),
             Some(DialOutcomeInfo::Failed {
@@ -1011,6 +1016,15 @@ mod tests {
         let config = PunchSessionOpenInfo {
             local_ephemeral_secret: vec![0; 32],
             remote_ephemeral_public: vec![0; 33],
+            ..config.clone()
+        };
+        assert_eq!(
+            PunchSessionCore::open(config.clone()).err(),
+            Some(FfiError::BadPayload)
+        );
+        let config = PunchSessionOpenInfo {
+            local_ephemeral_secret: vec![0; 32],
+            remote_ephemeral_public: vec![0; 32],
             ..config
         };
         assert_eq!(

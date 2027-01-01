@@ -15,6 +15,7 @@ mod identity;
 mod json;
 mod port_map;
 mod punch;
+mod secret;
 mod signal;
 mod stash;
 mod state;
@@ -45,7 +46,7 @@ pub use client_rules::{
     ACCOUNT_HOST, ACCOUNT_LIVE_DESKTOP_PATHS, ACCOUNT_PRODUCTION_BASE_URL,
     DEVELOPER_RELAY_DEFAULT_BASE_URL, UPLOAD_CHUNK_BYTES,
 };
-pub use curve::{x25519, x25519_public};
+pub use curve::{x25519, x25519_public, x25519_shared};
 pub use dial::{
     http_url, is_usable_base_url, relay_http_url, relay_signal_web_socket_url,
     relay_web_socket_url, web_socket_url,

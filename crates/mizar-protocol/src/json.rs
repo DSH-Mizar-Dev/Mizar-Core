@@ -269,10 +269,10 @@ impl<'a> Parser<'a> {
         if self.bump()? != b'"' {
             return Err(JsonError::Invalid);
         }
-        let mut out = String::new();
+        let mut out = Vec::new();
         loop {
             match self.bump()? {
-                b'"' => return Ok(out),
+                b'"' => return String::from_utf8(out).map_err(|_| JsonError::Invalid),
                 b'\\' => {
                     let escaped = match self.bump()? {
                         b'"' => '"',
@@ -286,19 +286,11 @@ impl<'a> Parser<'a> {
                         b'u' => self.parse_unicode_escape()?,
                         _ => return Err(JsonError::Invalid),
                     };
-                    out.push(escaped);
+                    let mut encoded = [0u8; 4];
+                    out.extend_from_slice(escaped.encode_utf8(&mut encoded).as_bytes());
                 }
                 byte if byte < 0x20 => return Err(JsonError::Invalid),
-                _ => {
-                    // `bump` already stepped one byte. Rewind so a multibyte UTF-8
-                    // scalar is copied whole instead of splitting on the lead byte.
-                    self.index -= 1;
-                    let rest = &self.bytes[self.index..];
-                    let text = std::str::from_utf8(rest).map_err(|_| JsonError::Invalid)?;
-                    let ch = text.chars().next().ok_or(JsonError::Truncated)?;
-                    out.push(ch);
-                    self.index += ch.len_utf8();
-                }
+                byte => out.push(byte),
             }
         }
     }
@@ -510,6 +502,23 @@ mod tests {
         assert_eq!(decoded.as_str(), Some("🌟 line\n"));
         let encoded = decoded.to_json();
         assert_eq!(parse_json(&encoded).unwrap(), decoded);
+    }
+
+    #[test]
+    fn large_multibyte_string_parses_and_validates_once() {
+        let unit = "héllo🌟";
+        let count = 20_000;
+        let expected = unit.repeat(count);
+        let text = format!("\"{expected}\\n\"");
+        let parsed = parse_json(&text).unwrap();
+        assert_eq!(parsed.as_str(), Some(format!("{expected}\n").as_str()));
+        assert!(parsed.as_str().unwrap().starts_with(unit));
+        // A raw control byte inside a long string is still rejected.
+        let bad = format!("\"{}\u{0001}\"", "a".repeat(100_000));
+        assert_eq!(parse_json(&bad), Err(JsonError::Invalid));
+        // A truncated long string is truncated, not invalid.
+        let truncated = format!("\"{}", "é".repeat(100_000));
+        assert_eq!(parse_json(&truncated), Err(JsonError::Truncated));
     }
 
     #[test]

@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use crate::aead::{aead_open, aead_seal};
 use crate::hash::{hkdf_sha256, sha256};
 use crate::json::{parse_json, JsonValue};
+use crate::secret::{wipe, wipe_string};
 
 /// HKDF info string mixed into the content key.
 pub const STASH_KEY_INFO: &str = "mizar/offline-stash/v1";
@@ -65,7 +66,7 @@ impl std::error::Error for StashError {}
 /// `key` decrypts; `cred` identifies this phone to the relay. The relay holds a
 /// copy of `cred` (the desktop registered it) and never the key, and `cred`
 /// cannot be turned back into the pairing token.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct StashCredentials {
     /// The relay room, taken from the pairing's relay base URL.
     pub room: String,
@@ -75,6 +76,26 @@ pub struct StashCredentials {
     pub key: [u8; 32],
     /// The pull credential the relay compares.
     pub cred: String,
+}
+
+impl std::fmt::Debug for StashCredentials {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StashCredentials")
+            .field("room", &self.room)
+            .field("token_hash", &"<redacted>")
+            .field("key", &"<redacted>")
+            .field("cred", &"<redacted>")
+            .finish()
+    }
+}
+
+impl Drop for StashCredentials {
+    fn drop(&mut self) {
+        wipe(&mut self.key);
+        wipe_string(&mut self.token_hash);
+        wipe_string(&mut self.cred);
+    }
 }
 
 impl StashCredentials {
@@ -95,13 +116,17 @@ impl StashCredentials {
             STASH_KEY_INFO.as_bytes(),
             &mut key,
         );
-        let cred = sha256_hex(&format!("{STASH_CRED_PREFIX}{token_hash}{room}"));
-        Some(Self {
+        let mut cred_input = format!("{STASH_CRED_PREFIX}{token_hash}{room}");
+        let cred = sha256_hex(&cred_input);
+        wipe_string(&mut cred_input);
+        let credentials = Self {
             room: room.to_string(),
             token_hash,
             key,
             cred,
-        })
+        };
+        wipe(&mut key);
+        Some(credentials)
     }
 
     /// Derive from a pairing's relay base URL, parsing the room out of it.
@@ -693,6 +718,17 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    #[test]
+    fn debug_redacts_stash_secret_material() {
+        let credentials = fixture_credentials();
+        let rendered = format!("{credentials:?}");
+        assert!(rendered.contains("<redacted>"));
+        assert!(!rendered.contains(TOKEN_HASH));
+        assert!(!rendered.contains(KEY_HEX));
+        assert!(!rendered.contains(CRED));
+        assert!(rendered.contains(ROOM));
     }
 
     #[test]

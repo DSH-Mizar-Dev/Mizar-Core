@@ -2,7 +2,7 @@
 
 use mizar_protocol::{parse_close, parse_header, parse_json, x25519_public, PacketType, Purpose};
 use mizar_runtime::{
-    signed_hello, verified_hello, PunchHealth, PunchOpen, PunchRole, PunchSession,
+    signed_hello, verified_hello, PunchHealth, PunchOpen, PunchRole, PunchSession, SessionKeyError,
 };
 
 fn secret(fill: u8) -> [u8; 32] {
@@ -30,7 +30,8 @@ fn open_pair(chunk_bytes: usize) -> (PunchSession, PunchSession) {
         from_own_punch: true,
         chunk_bytes,
         keepalive_ms: 22_000,
-    });
+    })
+    .expect("dialer");
     let acceptor = PunchSession::open(PunchOpen {
         role: PunchRole::Acceptor,
         connection_id,
@@ -42,7 +43,8 @@ fn open_pair(chunk_bytes: usize) -> (PunchSession, PunchSession) {
         from_own_punch: false,
         chunk_bytes,
         keepalive_ms: 22_000,
-    });
+    })
+    .expect("acceptor");
     (dialer, acceptor)
 }
 
@@ -76,6 +78,23 @@ fn fixture_client_hello_verifies() {
     let last = packet.len() - 1;
     packet[last] ^= 1;
     assert!(verified_hello(&packet).is_none());
+}
+
+#[test]
+fn open_refuses_an_all_zero_x25519_shared_secret() {
+    let config = PunchOpen {
+        role: PunchRole::Dialer,
+        connection_id: 1,
+        local_endpoint_id: "dialer.example",
+        remote_endpoint_id: "acceptor.example",
+        local_ephemeral_secret: &secret(0x40),
+        remote_ephemeral_public: &[0u8; 32],
+        now_ms: 0,
+        from_own_punch: true,
+        chunk_bytes: 1024,
+        keepalive_ms: 22_000,
+    };
+    assert_eq!(PunchSession::open(config).err(), Some(SessionKeyError));
 }
 
 #[test]

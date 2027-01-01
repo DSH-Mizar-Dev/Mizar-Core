@@ -66,6 +66,7 @@ pub use stash::{StashCredentialsInfo, StashPulledEnvelopeInfo};
 pub use store::SentMediaIndex;
 pub use tier::RelayTierCore;
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use mizar_protocol::{is_usable_base_url, JsonValue, ServerFrame, StateFrame, WelcomeFrame};
@@ -444,11 +445,16 @@ pub enum EventPull {
     },
 }
 
+/// How many command records are kept for diagnostics.
+const RECORDED_CAPACITY: usize = 256;
+/// How many shell events may wait in the pump queue.
+const PENDING_CAPACITY: usize = 256;
+
 /// The object the shell holds.
 #[derive(uniffi::Object)]
 pub struct CoreHandle {
     mailbox: Mutex<Mailbox>,
-    recorded: Mutex<Vec<String>>,
+    recorded: Mutex<VecDeque<String>>,
     now_ms: Mutex<u64>,
     pending: Mutex<Vec<ShellEvent>>,
     link: Mutex<Option<Link>>,
@@ -532,7 +538,7 @@ impl CoreHandle {
     pub fn new() -> Self {
         Self {
             mailbox: Mutex::new(Mailbox::new()),
-            recorded: Mutex::new(Vec::new()),
+            recorded: Mutex::new(VecDeque::new()),
             now_ms: Mutex::new(0),
             pending: Mutex::new(Vec::new()),
             link: Mutex::new(None),
@@ -603,7 +609,13 @@ impl CoreHandle {
             Command::SocketClosed { reason } => self.deliver_close(reason),
             _ => {}
         }
-        lock(&self.recorded).push(record(&command));
+        {
+            let mut recorded = lock(&self.recorded);
+            if recorded.len() >= RECORDED_CAPACITY {
+                recorded.pop_front();
+            }
+            recorded.push_back(record(&command));
+        }
         Ok(())
     }
 
@@ -617,7 +629,7 @@ impl CoreHandle {
                     .connection
                     .poll(i64::try_from(now_ms).unwrap_or(i64::MAX))
                 {
-                    lock(&self.pending).push(failed_event(&error));
+                    push_pending(&mut lock(&self.pending), failed_event(&error));
                 }
                 self.observe_phase(link);
             }
@@ -636,9 +648,10 @@ impl CoreHandle {
         lock(&self.mailbox).dropped_snapshots()
     }
 
-    /// Commands accepted so far, in order. Empty sends are absent.
+    /// Commands accepted so far, in order, bounded to the newest 256.
+    /// Empty sends are absent. Secret-bearing fields are redacted.
     pub fn recorded(&self) -> Vec<String> {
-        lock(&self.recorded).clone()
+        lock(&self.recorded).iter().cloned().collect()
     }
 
     /// Queue `session.prompt`. `mode` is omitted when empty, which is `queue`.
@@ -2878,7 +2891,7 @@ impl CoreHandle {
         let link = slot.as_mut().expect("link was just installed");
         let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
         if let Err(error) = link.connection.connect(now) {
-            lock(&self.pending).push(failed_event(&error));
+            push_pending(&mut lock(&self.pending), failed_event(&error));
         }
         self.take_outbound(link);
         self.observe_phase(link);
@@ -2897,8 +2910,7 @@ impl CoreHandle {
         // seeing the socket close right afterwards.
         if !was_failed {
             if let Some(error) = link.connection.failure() {
-                let event = failed_event(error);
-                lock(&self.pending).push(event);
+                push_pending(&mut lock(&self.pending), failed_event(error));
             }
         }
         self.observe_phase(link);
@@ -2934,7 +2946,7 @@ impl CoreHandle {
             .unwrap_or_else(|error| error.into_inner());
         let mut pending = lock(&self.pending);
         for item in queue.outbound.drain(..) {
-            pending.push(match item {
+            let event = match item {
                 BridgeOut::Dial { url, headers } => ShellEvent::Dial {
                     url,
                     headers: headers
@@ -2944,7 +2956,8 @@ impl CoreHandle {
                 },
                 BridgeOut::Text(text) => ShellEvent::Outbound { text },
                 BridgeOut::Close => ShellEvent::Hangup,
-            });
+            };
+            push_pending(&mut pending, event);
         }
     }
 
@@ -3186,6 +3199,7 @@ fn from_domain(domain: RuntimeDomain) -> SnapshotDomain {
 }
 
 fn record(command: &Command) -> String {
+    const REDACTED: &str = "<redacted>";
     match command {
         Command::PublishSnapshot { domain, revision } => {
             format!("snapshot:{domain:?}:{revision}")
@@ -3204,20 +3218,60 @@ fn record(command: &Command) -> String {
                 format!("connect:{authority}")
             }
         }
-        Command::Send { session_id, text } => format!("send:{session_id}:{text}"),
+        Command::Send { session_id, .. } => format!("send:{session_id}:{REDACTED}"),
         Command::Approval { id, allow } => format!("approval:{id}:{allow}"),
-        Command::Question { id, answer } => format!("question:{id}:{answer}"),
+        Command::Question { id, .. } => format!("question:{id}:{REDACTED}"),
         Command::Stop { session_id } => format!("stop:{session_id}"),
         Command::SwitchEngine { engine_id } => format!("engine:{engine_id}"),
         Command::Archive { session_id } => format!("archive:{session_id}"),
         Command::ClearCache => "clear-cache".to_string(),
-        Command::PushToken { token } => format!("push:{token}"),
-        Command::KeychainResult { id, payload } => format!("keychain:{id}:{payload}"),
+        Command::PushToken { .. } => format!("push:{REDACTED}"),
+        Command::KeychainResult { id, .. } => format!("keychain:{id}:{REDACTED}"),
         Command::Bonjour { name } => format!("bonjour:{name}"),
         Command::SocketText { text } => format!("socket-text:{}", text.len()),
         Command::SocketBinary { bytes } => format!("socket-binary:{}", bytes.len()),
         Command::SocketClosed { .. } => "socket-closed".to_string(),
     }
+}
+
+fn is_edge_event(event: &ShellEvent) -> bool {
+    matches!(
+        event,
+        ShellEvent::Approval { .. }
+            | ShellEvent::Question { .. }
+            | ShellEvent::PlatformRequest { .. }
+    )
+}
+
+/// Append a shell event without letting the pending queue grow without bound.
+///
+/// Snapshots coalesce per domain and are the first thing dropped at the
+/// capacity. Approval, question, and platform-request edge events are kept
+/// ahead of ordinary transport events.
+fn push_pending(pending: &mut Vec<ShellEvent>, event: ShellEvent) {
+    if let ShellEvent::Snapshot { domain, revision } = &event {
+        if let Some(existing) = pending.iter_mut().find(|queued| {
+            matches!(
+                queued,
+                ShellEvent::Snapshot { domain: queued_domain, .. } if queued_domain == domain
+            )
+        }) {
+            *existing = ShellEvent::Snapshot {
+                domain: *domain,
+                revision: *revision,
+            };
+            return;
+        }
+    }
+    if pending.len() >= PENDING_CAPACITY {
+        let drop_index = pending
+            .iter()
+            .position(|queued| matches!(queued, ShellEvent::Snapshot { .. }))
+            .or_else(|| pending.iter().position(|queued| !is_edge_event(queued)))
+            .unwrap_or(0);
+        pending.remove(drop_index);
+    }
+    pending.push(event);
 }
 
 #[cfg(test)]
@@ -3887,6 +3941,88 @@ mod tests {
             updated_at_ms: 0,
             include_updated_at: false,
         }
+    }
+
+    #[test]
+    fn recorded_redacts_secret_fields_and_is_bounded() {
+        let core = CoreHandle::new();
+        core.dispatch(direct("127.0.0.1:19390")).unwrap();
+        let _ = core.poll(0);
+        core.dispatch(Command::SocketText {
+            text: concat!(
+                r#"{"deviceId":"device-1","home":"/home/dsh","hostId":"host-1","#,
+                r#""hostName":"mac","protocolVersion":1,"type":"welcome","v":1}"#
+            )
+            .to_string(),
+        })
+        .unwrap();
+        core.dispatch(Command::PushToken {
+            token: "push-secret-token".to_string(),
+        })
+        .unwrap();
+        core.dispatch(Command::KeychainResult {
+            id: "key-1".to_string(),
+            payload: "keychain-secret-payload".to_string(),
+        })
+        .unwrap();
+        core.dispatch(Command::Question {
+            id: "q-1".to_string(),
+            answer: "question-secret-answer".to_string(),
+        })
+        .unwrap();
+        core.dispatch(Command::Send {
+            session_id: "s1".to_string(),
+            text: "send-secret-text".to_string(),
+        })
+        .unwrap();
+        let joined = core.recorded().join("\n");
+        for secret in [
+            "push-secret-token",
+            "keychain-secret-payload",
+            "question-secret-answer",
+            "send-secret-text",
+        ] {
+            assert!(!joined.contains(secret), "leaked {secret} in {joined}");
+        }
+        assert!(joined.contains("push:<redacted>"));
+        assert!(joined.contains("keychain:key-1:<redacted>"));
+        assert!(joined.contains("question:q-1:<redacted>"));
+        assert!(joined.contains("send:s1:<redacted>"));
+
+        for index in 0..400 {
+            core.dispatch(Command::PushToken {
+                token: format!("tok-{index}"),
+            })
+            .unwrap();
+        }
+        let recorded = core.recorded();
+        assert_eq!(recorded.len(), 256);
+        assert!(recorded.last().unwrap().starts_with("push:<redacted>"));
+    }
+
+    #[test]
+    fn pending_shell_events_are_bounded() {
+        let core = CoreHandle::new();
+        core.dispatch(direct("127.0.0.1:19390")).unwrap();
+        let _ = core.poll(0);
+        core.dispatch(Command::SocketText {
+            text: concat!(
+                r#"{"deviceId":"device-1","home":"/home/dsh","hostId":"host-1","#,
+                r#""hostName":"mac","protocolVersion":1,"type":"welcome","v":1}"#
+            )
+            .to_string(),
+        })
+        .unwrap();
+        for _ in 0..300 {
+            core.begin_call("ping".to_string(), String::new()).unwrap();
+        }
+        let events = core.poll(1);
+        let outbound = events
+            .iter()
+            .filter(|event| matches!(event, ShellEvent::Outbound { .. }))
+            .count();
+        assert!(outbound > 0);
+        assert!(outbound <= 256);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use mizar_protocol::{
 use crate::FfiError;
 
 /// Credentials and room derived from one pairing.
-#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+#[derive(uniffi::Record, Clone, Eq, PartialEq)]
 pub struct StashCredentialsInfo {
     /// The relay room, taken from the pairing's relay base URL.
     pub room: String,
@@ -22,6 +22,18 @@ pub struct StashCredentialsInfo {
     pub key: Vec<u8>,
     /// The pull credential the relay compares.
     pub cred: String,
+}
+
+impl std::fmt::Debug for StashCredentialsInfo {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StashCredentialsInfo")
+            .field("room", &self.room)
+            .field("token_hash", &"<redacted>")
+            .field("key", &"<redacted>")
+            .field("cred", &"<redacted>")
+            .finish()
+    }
 }
 
 /// One envelope as the relay hands it to a pull.
@@ -41,10 +53,10 @@ pub struct StashPulledEnvelopeInfo {
 
 fn credentials_info(credentials: StashCredentials) -> StashCredentialsInfo {
     StashCredentialsInfo {
-        room: credentials.room,
-        token_hash: credentials.token_hash,
+        room: credentials.room.clone(),
+        token_hash: credentials.token_hash.clone(),
         key: credentials.key.to_vec(),
-        cred: credentials.cred,
+        cred: credentials.cred.clone(),
     }
 }
 

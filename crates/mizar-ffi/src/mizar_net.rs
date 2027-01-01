@@ -6,9 +6,9 @@ use mizar_protocol::{
     handshake_message, header, hello, keepalive, looks_like_stun, open_data, parse_acks,
     parse_binding_response, parse_close, parse_data, parse_description, parse_header, parse_hello,
     renew_interval_ms, seal_data, session_keys, session_salt, soap_envelope, sort_by_priority,
-    ssdp_location, ssdp_search, transaction_id, upnp_error_code, x25519, x25519_public, Identity,
-    MappedAddress, NatpmpError, PacketType, Purpose, Signal, SignalError, SignalHello, Ticket,
-    UPNP_SERVICE_TYPES,
+    ssdp_location, ssdp_search, transaction_id, upnp_error_code, x25519_public, x25519_shared,
+    Identity, MappedAddress, NatpmpError, PacketType, Purpose, Signal, SignalError, SignalHello,
+    Ticket, UPNP_SERVICE_TYPES,
 };
 
 use crate::mizar_net_core::{CandidateInfo, PunchEngineCore, PunchPolicyInfo};
@@ -20,10 +20,20 @@ pub struct StunMappedAddress {
     pub port: u16,
 }
 
-#[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
+#[derive(uniffi::Record, Clone, Eq, PartialEq)]
 pub struct SessionKeysInfo {
     pub seal: Vec<u8>,
     pub open: Vec<u8>,
+}
+
+impl std::fmt::Debug for SessionKeysInfo {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SessionKeysInfo")
+            .field("seal", &"<redacted>")
+            .field("open", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(uniffi::Record, Clone, Debug, Eq, PartialEq)]
@@ -128,6 +138,9 @@ pub(crate) fn crypto_session_keys(
     local_is_dialer: bool,
 ) -> Result<SessionKeysInfo, ()> {
     let shared_secret: [u8; 32] = shared_secret.try_into().map_err(|_| ())?;
+    if shared_secret.iter().all(|byte| *byte == 0) {
+        return Err(());
+    }
     let salt: [u8; 32] = salt.try_into().map_err(|_| ())?;
     let keys = session_keys(&shared_secret, &salt, local_is_dialer);
     Ok(SessionKeysInfo {
@@ -139,7 +152,7 @@ pub(crate) fn crypto_session_keys(
 pub(crate) fn crypto_x25519_shared(secret: &[u8], public_key: &[u8]) -> Result<Vec<u8>, ()> {
     let secret: [u8; 32] = secret.try_into().map_err(|_| ())?;
     let public_key: [u8; 32] = public_key.try_into().map_err(|_| ())?;
-    Ok(x25519(&secret, &public_key).to_vec())
+    Ok(x25519_shared(&secret, &public_key).ok_or(())?.to_vec())
 }
 
 pub(crate) fn crypto_x25519_public(secret: &[u8]) -> Result<Vec<u8>, ()> {
@@ -219,11 +232,11 @@ impl MizarNetIdentityCore {
     }
 
     pub fn endpoint_id(&self) -> String {
-        Identity::from_seed(self.seed).endpoint_id
+        Identity::from_seed(self.seed).endpoint_id.clone()
     }
 
     pub fn short_id(&self) -> String {
-        Identity::from_seed(self.seed).short_id
+        Identity::from_seed(self.seed).short_id.clone()
     }
 
     pub fn public_key(&self) -> Vec<u8> {
@@ -468,6 +481,14 @@ mod tests {
         let decoded = ticket_decode(&encoded).expect("decode");
         assert_eq!(decoded.endpoint_id, endpoint);
         assert!(ticket_decode("!!!!").is_err());
+    }
+
+    #[test]
+    fn zero_x25519_shared_and_keys_are_refused() {
+        assert!(crypto_x25519_shared(&[7u8; 32], &[0u8; 32]).is_err());
+        assert!(crypto_session_keys(&[0u8; 32], &[1u8; 32], true).is_err());
+        let public = crypto_x25519_public(&[7u8; 32]).expect("public");
+        assert!(crypto_x25519_shared(&[7u8; 32], &public).is_ok());
     }
 }
 

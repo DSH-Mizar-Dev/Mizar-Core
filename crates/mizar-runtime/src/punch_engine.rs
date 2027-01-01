@@ -27,6 +27,7 @@ use crate::punch_session::{
 
 const NO_CANDIDATES: &str = "no candidate addresses to dial";
 const BAD_SIGNATURE: &str = "the far signature did not verify";
+const BAD_KEY: &str = "the far key did not agree";
 const MAX_OFFERED: usize = 32;
 const MAX_REMOTE: usize = 16;
 
@@ -763,15 +764,11 @@ impl PunchEngine {
         let extracted = match &mut self.active {
             Some(Active::Punching(punch)) if !punch.loop_settled => {
                 punch.loop_settled = true;
-                Some((
-                    punch.kind,
-                    punch.remote_endpoint_id.clone(),
-                    punch.connection_id,
-                ))
+                Some((punch.kind, punch.remote_endpoint_id.clone()))
             }
             _ => None,
         };
-        let Some((kind, endpoint, connection_id)) = extracted else {
+        let Some((kind, endpoint)) = extracted else {
             return;
         };
         if self.outcome.is_some() || self.commits.contains_key(&endpoint) {
@@ -780,12 +777,9 @@ impl PunchEngine {
         if kind == PunchKind::AcceptorPunch {
             self.acceptor_punch_started = false;
             self.active = None;
-            return;
         }
-        if self.has_session(&endpoint) {
-            return;
-        }
-        self.fail_dial(connection_id, PunchEngineError::DialTimeout);
+        // Dialer hello rounds are exhausted. Keep the slot and accept a late
+        // server hello until `pump_dial_deadline` reaches the caller's budget.
     }
 
     fn pump_commits(&mut self, now_ms: u64) {
@@ -903,7 +897,7 @@ impl PunchEngine {
         }
         let secret = self.take_secret();
         let endpoint_id = handshake.endpoint_id;
-        self.insert_session(OpenedSession {
+        if !self.insert_session(OpenedSession {
             now_ms,
             role: PunchRole::Acceptor,
             connection_id: header.connection_id,
@@ -912,20 +906,26 @@ impl PunchEngine {
             remote_public: &remote_public,
             from_own_punch: false,
             remote: source.clone(),
-        });
+        }) {
+            return;
+        }
         self.answer_hello(header.connection_id, source);
         self.schedule_commit(&endpoint_id, now_ms);
     }
 
     fn handle_server_hello(&mut self, now_ms: u64, source: SocketAddr, bytes: &[u8]) {
-        let connection_id = match &self.active {
-            Some(Active::Punching(punch)) => punch.connection_id,
+        let (connection_id, deadline_ms) = match &self.active {
+            Some(Active::Punching(punch)) => (punch.connection_id, punch.deadline_ms),
             _ => return,
         };
         let Some(header) = parse_header(bytes) else {
             return;
         };
         if header.kind != PacketType::ServerHello || header.connection_id != connection_id {
+            return;
+        }
+        if now_ms >= deadline_ms {
+            self.fail_dial(connection_id, PunchEngineError::DialTimeout);
             return;
         }
         if self.sessions.contains_key(&header.connection_id) {
@@ -954,7 +954,7 @@ impl PunchEngine {
             return;
         };
         let endpoint_id = handshake.endpoint_id;
-        self.insert_session(OpenedSession {
+        if !self.insert_session(OpenedSession {
             now_ms,
             role: PunchRole::Dialer,
             connection_id: header.connection_id,
@@ -963,7 +963,13 @@ impl PunchEngine {
             remote_public: &remote_public,
             from_own_punch: true,
             remote: source,
-        });
+        }) {
+            self.fail_dial(
+                header.connection_id,
+                PunchEngineError::HandshakeFailed(BAD_KEY),
+            );
+            return;
+        }
         self.schedule_commit(&endpoint_id, now_ms);
     }
 
@@ -991,8 +997,8 @@ impl PunchEngine {
         self.enqueue(destination, packet);
     }
 
-    fn insert_session(&mut self, opened: OpenedSession<'_>) {
-        let session = PunchSession::open(PunchOpen {
+    fn insert_session(&mut self, opened: OpenedSession<'_>) -> bool {
+        let Ok(session) = PunchSession::open(PunchOpen {
             role: opened.role,
             connection_id: opened.connection_id,
             local_endpoint_id: &self.identity.endpoint_id,
@@ -1003,7 +1009,9 @@ impl PunchEngine {
             from_own_punch: opened.from_own_punch,
             chunk_bytes: self.policy.stream_chunk_bytes,
             keepalive_ms: self.policy.keepalive_ms,
-        });
+        }) else {
+            return false;
+        };
         self.session_order.push(opened.connection_id);
         self.sessions.insert(
             opened.connection_id,
@@ -1012,6 +1020,7 @@ impl PunchEngine {
                 remote: opened.remote,
             },
         );
+        true
     }
 
     fn schedule_commit(&mut self, endpoint_id: &str, now_ms: u64) {

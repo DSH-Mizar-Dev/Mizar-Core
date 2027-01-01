@@ -137,7 +137,7 @@ fn host_hints_are_tried_before_relay_offers() {
 }
 
 #[test]
-fn an_unanswered_dial_times_out_after_the_rounds() {
+fn an_unanswered_dial_stops_hellos_after_the_rounds_and_times_out_at_the_budget() {
     let mut phone = engine(0x22, 9001);
     phone.note_intent(Intent::Dial);
     phone
@@ -148,9 +148,118 @@ fn an_unanswered_dial_times_out_after_the_rounds() {
     phone.poll(400);
     let hellos = phone.drain_outbound();
     assert_eq!(hellos.len(), 4);
+    assert!(phone.take_outcome().is_none());
+    phone.poll(4_999);
+    assert!(phone.take_outcome().is_none());
+    assert!(phone.drain_outbound().is_empty());
+    phone.poll(5_000);
     assert_eq!(
         phone.take_outcome(),
         Some(Err(PunchEngineError::DialTimeout))
+    );
+}
+
+#[test]
+fn an_unanswered_dial_waits_for_a_budget_longer_than_the_rounds() {
+    let mut short = policy();
+    short.punch_rounds = 6;
+    short.punch_interval_ms = 60;
+    let mut phone = PunchEngine::new(Identity::from_seed([0x22; 32]), short);
+    phone
+        .start(
+            0,
+            SocketAddr {
+                host: "127.0.0.1".to_string(),
+                port: 9001,
+            },
+            &["127.0.0.1".to_string()],
+            &[],
+        )
+        .unwrap();
+    phone.note_intent(Intent::Dial);
+    phone
+        .begin_dial(0, "peer", &["127.0.0.1:1".to_string()], 400)
+        .unwrap();
+    phone.poll(360);
+    assert!(phone.take_outcome().is_none());
+    phone.poll(399);
+    assert!(phone.take_outcome().is_none());
+    phone.poll(400);
+    assert_eq!(
+        phone.take_outcome(),
+        Some(Err(PunchEngineError::DialTimeout))
+    );
+}
+
+#[test]
+fn a_late_answer_after_the_rounds_still_forms_the_session() {
+    let mut desktop = engine(0x11, 9000);
+    let mut phone = engine(0x22, 9001);
+    desktop.note_intent(Intent::Accept);
+    phone.note_intent(Intent::Dial);
+    phone.push_connection_id(50);
+    phone.push_ephemeral_secret(secret(0x40));
+    desktop.push_ephemeral_secret(secret(0x91));
+    let desktop_id = desktop.endpoint_id().to_string();
+    phone
+        .begin_dial(0, &desktop_id, &["127.0.0.1:9000".to_string()], 1_000)
+        .unwrap();
+    let hellos = phone.drain_outbound();
+    desktop.push_inbound(0, phone.local_address().clone(), &hellos[0].bytes);
+    let answers = desktop.drain_outbound();
+    assert_eq!(answers.len(), 1);
+    desktop.poll(150);
+    assert_eq!(desktop.take_incoming(), Some(50));
+
+    // The phone's hello rounds end at 400ms; the answer is held until 600ms.
+    phone.poll(400);
+    assert!(phone.take_outcome().is_none());
+    phone.push_inbound(600, desktop.local_address().clone(), &answers[0].bytes);
+    assert!(phone.take_outcome().is_none());
+    phone.poll(750);
+    assert_eq!(phone.take_outcome(), Some(Ok(50)));
+}
+
+#[test]
+fn a_server_hello_with_an_all_zero_key_fails_the_dial() {
+    let mut phone = engine(0x22, 9001);
+    phone.note_intent(Intent::Dial);
+    phone.push_connection_id(50);
+    phone.push_ephemeral_secret(secret(0x40));
+    phone
+        .begin_dial(0, "desktop.example", &["127.0.0.1:9000".to_string()], 5_000)
+        .unwrap();
+    phone.drain_outbound();
+    // A server hello signed by the claimed endpoint but carrying the all-zero
+    // X25519 public key.
+    let server = Identity::from_seed([0x91; 32]);
+    let message = mizar_protocol::handshake_message(
+        PacketType::ServerHello,
+        50,
+        &[0u8; 32],
+        &server.endpoint_id,
+    );
+    let signature = server.sign(&message);
+    let packet = mizar_protocol::hello(
+        PacketType::ServerHello,
+        50,
+        &server.endpoint_id,
+        &[0u8; 32],
+        &signature,
+    );
+    phone.push_inbound(
+        10,
+        SocketAddr {
+            host: "127.0.0.1".to_string(),
+            port: 9000,
+        },
+        &packet,
+    );
+    assert_eq!(
+        phone.take_outcome(),
+        Some(Err(PunchEngineError::HandshakeFailed(
+            "the far key did not agree"
+        )))
     );
 }
 

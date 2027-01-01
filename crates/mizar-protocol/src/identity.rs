@@ -9,6 +9,7 @@
 use crate::aead::{open_packet, seal_packet};
 use crate::curve::{ed25519_public_key, ed25519_sign, ed25519_verify};
 use crate::hash::{hkdf_sha256, sha256};
+use crate::secret::{wipe, wipe_string};
 
 /// What a derived endpoint key is for. The text is part of the hash.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,13 +42,15 @@ pub struct Identity {
 
 impl Identity {
     /// An identity whose seed is already the Ed25519 seed.
-    pub fn from_seed(seed: [u8; 32]) -> Self {
+    pub fn from_seed(mut seed: [u8; 32]) -> Self {
         let public = ed25519_public_key(&seed);
-        Self {
+        let identity = Self {
             seed,
             endpoint_id: base64url_encode(&public),
             short_id: crockford(&public, 8),
-        }
+        };
+        wipe(&mut seed);
+        identity
     }
 
     /// `SHA-256(secret ‖ purpose ‖ 0x01)`.
@@ -56,12 +59,19 @@ impl Identity {
         material.extend_from_slice(secret);
         material.extend_from_slice(purpose.as_str().as_bytes());
         material.push(0x01);
-        Self::from_seed(sha256(&material))
+        let mut digest = sha256(&material);
+        wipe(&mut material);
+        let identity = Self::from_seed(digest);
+        wipe(&mut digest);
+        identity
     }
 
     /// This phone's identity. The token is hashed before the purpose mix.
     pub fn device(token: &str) -> Self {
-        Self::derived(&sha256(token.as_bytes()), Purpose::Device)
+        let mut digest = sha256(token.as_bytes());
+        let identity = Self::derived(&digest, Purpose::Device);
+        wipe(&mut digest);
+        identity
     }
 
     /// 32-byte public key.
@@ -100,13 +110,38 @@ impl std::fmt::Debug for Identity {
     }
 }
 
+impl Drop for Identity {
+    fn drop(&mut self) {
+        wipe(&mut self.seed);
+        wipe_string(&mut self.endpoint_id);
+        wipe_string(&mut self.short_id);
+    }
+}
+
 /// The two directional keys, already swapped for the local role.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct SessionKeys {
     /// Key this side seals with.
     pub seal: [u8; 32],
     /// Key this side opens with.
     pub open: [u8; 32],
+}
+
+impl std::fmt::Debug for SessionKeys {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SessionKeys")
+            .field("seal", &"<redacted>")
+            .field("open", &"<redacted>")
+            .finish()
+    }
+}
+
+impl Drop for SessionKeys {
+    fn drop(&mut self) {
+        wipe(&mut self.seal);
+        wipe(&mut self.open);
+    }
 }
 
 /// SHA-256 of the domain, then the two endpoint ids in lexicographic order,
@@ -144,7 +179,7 @@ pub fn session_keys(
         b"mizar-net/acceptor-to-dialer/v1",
         &mut acceptor_to_dialer,
     );
-    if local_is_dialer {
+    let keys = if local_is_dialer {
         SessionKeys {
             seal: dialer_to_acceptor,
             open: acceptor_to_dialer,
@@ -154,7 +189,10 @@ pub fn session_keys(
             seal: acceptor_to_dialer,
             open: dialer_to_acceptor,
         }
-    }
+    };
+    wipe(&mut dialer_to_acceptor);
+    wipe(&mut acceptor_to_dialer);
+    keys
 }
 
 /// Seal a data-packet body. The nonce is the packet number and stays off the wire.
@@ -258,4 +296,30 @@ fn crockford(data: &[u8], length: usize) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{session_keys, Identity, Purpose, SessionKeys};
+
+    #[test]
+    fn debug_hides_session_key_bytes() {
+        let keys = session_keys(&[0x11; 32], &[0x22; 32], true);
+        let rendered = format!("{keys:?}");
+        assert!(rendered.contains("redacted"));
+        assert!(!rendered.contains("17, 17"));
+        assert!(!rendered.contains("key_bytes"));
+        let identity = Identity::derived(b"secret", Purpose::Host);
+        let identity_debug = format!("{identity:?}");
+        assert!(identity_debug.contains(&identity.endpoint_id));
+        assert!(!identity_debug.contains("secret"));
+    }
+
+    #[test]
+    fn session_keys_keep_directional_values() {
+        let keys: SessionKeys = session_keys(&[0x11; 32], &[0x22; 32], true);
+        let swapped = session_keys(&[0x11; 32], &[0x22; 32], false);
+        assert_eq!(keys.seal, swapped.open);
+        assert_eq!(keys.open, swapped.seal);
+    }
 }

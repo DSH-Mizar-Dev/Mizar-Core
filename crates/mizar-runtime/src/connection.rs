@@ -18,7 +18,16 @@ use mizar_protocol::{
 const STATE_SUBSCRIBE: &str = r#"{"method":"state.subscribe"}"#;
 
 /// Frames kept per session for a screen that has not drained yet.
-const BUFFERED_FRAMES: usize = 512;
+const BUFFERED_FRAMES: usize = 256;
+
+/// Frames kept per event subscription for a shell that has not drained yet.
+const SUBSCRIPTION_QUEUE_CAPACITY: usize = 256;
+
+/// Live event subscriptions kept at once. Older subscriptions are dropped.
+const MAX_SUBSCRIBERS: usize = 256;
+
+/// Requests kept pending before old settled entries are evicted.
+const MAX_PENDING_REQUESTS: usize = 1024;
 
 const REQUEST_TIMEOUT_MS: i64 = 60_000;
 const HANDSHAKE_TIMEOUT_MS: i64 = 20_000;
@@ -590,6 +599,11 @@ impl<S: ScriptedSocket> Connection<S> {
         let id = self.next_subscription;
         self.next_subscription = self.next_subscription.saturating_add(1);
         let closed = self.is_failed();
+        if self.subscribers.len() >= MAX_SUBSCRIBERS {
+            if let Some(oldest) = self.subscribers.keys().next().copied() {
+                self.subscribers.remove(&oldest);
+            }
+        }
         self.subscribers.insert(
             id,
             Subscription {
@@ -816,6 +830,23 @@ impl<S: ScriptedSocket> Connection<S> {
         if self.socket.is_none() || self.is_failed() {
             return Err(socket_closed());
         }
+        if self.pending.len() >= MAX_PENDING_REQUESTS {
+            let oldest_settled = self
+                .pending
+                .iter()
+                .filter(|(_, pending)| pending.outcome.is_some())
+                .min_by_key(|(_, pending)| pending.started_ms)
+                .map(|(id, _)| id.clone());
+            if let Some(oldest) = oldest_settled {
+                self.pending.remove(&oldest);
+            } else {
+                return Err(MizarError::new(
+                    "TOO_MANY_REQUESTS",
+                    "too many requests are waiting for an answer",
+                    true,
+                ));
+            }
+        }
         let text = ClientFrame::Request {
             id: id.clone(),
             name: method.to_string(),
@@ -1006,6 +1037,9 @@ impl<S: ScriptedSocket> Connection<S> {
     fn publish(&mut self, frame: ServerFrame) {
         for subscription in self.subscribers.values_mut() {
             if !subscription.closed {
+                if subscription.queue.len() >= SUBSCRIPTION_QUEUE_CAPACITY {
+                    subscription.queue.pop_front();
+                }
                 subscription.queue.push_back(frame.clone());
             }
         }

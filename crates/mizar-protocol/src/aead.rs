@@ -302,6 +302,37 @@ mod tests {
     }
 
     #[test]
+    fn rfc8439_chacha20_poly1305_vector() {
+        let key_vec = unhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+        let key: [u8; 32] = key_vec.try_into().expect("key");
+        let nonce_vec = unhex("070000004041424344454647");
+        let nonce: [u8; 12] = nonce_vec.try_into().expect("nonce");
+        let aad = unhex("50515253c0c1c2c3c4c5c6c7");
+        let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        let expected_ciphertext = concat!(
+            "d31a8d34648e60db7b86afbc53ef7ec2",
+            "a4aded51296e08fea9e2b5a736ee62d6",
+            "3dbea45e8ca9671282fafb69da92728b",
+            "1a71de0a9e060b2905d6a5b67ecd3b36",
+            "92ddbd7f2d778b8c9803aee328091b58",
+            "fab324e4fad675945585808b4831d7bc",
+            "3ff4def08e4b7a9de576d26586cec64b",
+            "6116"
+        );
+        let expected_tag = "1ae10b594f09e26a7e902ecbd0600691";
+        let sealed = aead_seal(&key, &nonce, &aad, plaintext);
+        assert_eq!(hex(&sealed), format!("{expected_ciphertext}{expected_tag}"));
+        assert_eq!(
+            aead_open(&key, &nonce, &aad, &sealed).as_deref(),
+            Some(plaintext.as_slice())
+        );
+        let mut bad = sealed.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(aead_open(&key, &nonce, &aad, &bad).is_none());
+    }
+
+    #[test]
     fn seal_round_trips_and_rejects_a_flipped_bit() {
         let key = [7u8; 32];
         let nonce = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
