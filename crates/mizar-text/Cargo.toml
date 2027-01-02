@@ -1,0 +1,11 @@
+[package]
+name = "mizar-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Markdown blocks, source highlighting, and unified-diff parsing."
+
+[dependencies]

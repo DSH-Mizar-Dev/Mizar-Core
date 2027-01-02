@@ -1,0 +1,32 @@
+[package]
+name = "mizar-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "UniFFI surface for Swift and Kotlin shells."
+
+[dependencies]
+mizar-narrative.workspace = true
+mizar-protocol.workspace = true
+mizar-session.workspace = true
+mizar-runtime.workspace = true
+mizar-store.workspace = true
+mizar-text.workspace = true
+thiserror.workspace = true
+serde_json.workspace = true
+uniffi.workspace = true
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+name = "mizar_ffi"

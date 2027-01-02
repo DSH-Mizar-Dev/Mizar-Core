@@ -1,0 +1,31 @@
+[workspace]
+members = [
+    "crates/mizar-protocol",
+    "crates/mizar-narrative",
+    "crates/mizar-text",
+    "crates/mizar-session",
+    "crates/mizar-store",
+    "crates/mizar-runtime",
+    "crates/mizar-ffi",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+license = "GPL-3.0-only"
+repository = "https://github.com/DSH-Mizar-Dev/Mizar-Core"
+publish = false
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+uniffi = "0.29"
+mizar-protocol = { path = "crates/mizar-protocol" }
+mizar-narrative = { path = "crates/mizar-narrative" }
+mizar-text = { path = "crates/mizar-text" }
+mizar-session = { path = "crates/mizar-session" }
+mizar-store = { path = "crates/mizar-store" }
+mizar-runtime = { path = "crates/mizar-runtime" }

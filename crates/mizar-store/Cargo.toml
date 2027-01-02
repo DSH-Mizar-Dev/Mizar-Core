@@ -1,0 +1,16 @@
+[package]
+name = "mizar-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "On-disk cache formats compatible with the iOS 1.0.4 local stores."
+
+[dependencies]
+mizar-protocol.workspace = true
+mizar-narrative.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
